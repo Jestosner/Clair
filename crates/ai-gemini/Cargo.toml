@@ -9,3 +9,11 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+clair-core.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+wiremock.workspace = true
