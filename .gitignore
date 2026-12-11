@@ -6,6 +6,10 @@
 node_modules/
 ui/dist/
 .vite/
+*.tsbuildinfo
+
+# Tauri generated schemas
+src-tauri/gen/
 
 # Local databases & runtime files
 *.db

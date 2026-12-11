@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"Default desktop capabilities for Clair main and popup windows","local":true,"windows":["main","popup"],"permissions":["core:default","core:event:default","core:window:allow-hide","core:window:allow-show","core:window:allow-set-focus","core:window:allow-start-dragging","autostart:default","notification:default"]}}
