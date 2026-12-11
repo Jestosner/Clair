@@ -360,11 +360,11 @@ export function SettingsTab() {
               </span>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              For offline neural synthesis of full sentences, drop{" "}
-              <code className="font-mono">piper.exe</code> and a French voice model (e.g.{" "}
-              <code className="font-mono">fr_FR-siwis-medium.onnx</code> +{" "}
-              <code className="font-mono">.onnx.json</code>) into{" "}
-              <code className="font-mono break-all">{audioStatus.piper.voicesDir}</code>.
+              Run <code className="font-mono">.\scripts\install-voice.ps1 -Lang fr</code> (or
+              drop <code className="font-mono">piper.exe</code> +{" "}
+              <code className="font-mono">fr_FR-siwis-medium.onnx</code> into{" "}
+              <code className="font-mono break-all">{audioStatus.piper.voicesDir}</code>) for
+              natural offline neural speech on every sentence.
             </p>
           </div>
         )}

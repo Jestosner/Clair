@@ -19,7 +19,11 @@ export interface PlaybackResult {
 export interface PronunciationProvider {
   readonly name: string;
   isSupported(): boolean;
-  speak(text: string, langCode: string): Promise<PlaybackResult | null>;
+  speak(
+    text: string,
+    langCode: string,
+    onResolved?: (result: PlaybackResult) => void,
+  ): Promise<PlaybackResult | null>;
   stop(): void;
 }
 
@@ -60,7 +64,11 @@ class HybridHumanPronunciation implements PronunciationProvider {
     }
   }
 
-  async speak(text: string, langCode: string): Promise<PlaybackResult | null> {
+  async speak(
+    text: string,
+    langCode: string,
+    onResolved?: (result: PlaybackResult) => void,
+  ): Promise<PlaybackResult | null> {
     const trimmed = text.trim();
     if (!trimmed) {
       return null;
@@ -72,26 +80,30 @@ class HybridHumanPronunciation implements PronunciationProvider {
     try {
       const clip = await clairApi.resolvePronunciation(trimmed, langCode);
       if (clip) {
-        await this.playAudioClip(clip);
-        return {
+        const result: PlaybackResult = {
           origin: clip.source,
           attribution:
             clip.attribution ??
             (clip.source === "wikimedia_human" ? "Native speaker" : "Local neural voice"),
           fromCache: clip.fromCache,
         };
+        onResolved?.(result);
+        await this.playAudioClip(clip);
+        return result;
       }
     } catch {
       // Non-fatal: fall through to Web Speech API so the button always works.
     }
 
     // Tier 3: Built-in Web Speech API fallback (works on arbitrary full sentences).
-    await this.speakWithWebSpeech(trimmed, langCode);
-    return {
+    const fallback: PlaybackResult = {
       origin: "web_speech",
       attribution: "System voice (Web Speech)",
       fromCache: false,
     };
+    onResolved?.(fallback);
+    await this.speakWithWebSpeech(trimmed, langCode);
+    return fallback;
   }
 
   private playAudioClip(clip: AudioClip): Promise<void> {

@@ -49,7 +49,10 @@ export function SpeakButton({
     }
     setState("loading");
     try {
-      const result = await pronunciation.speak(text, lang);
+      const result = await pronunciation.speak(text, lang, (resolved) => {
+        setLastPlayback(resolved);
+        setState("playing");
+      });
       if (result) {
         setLastPlayback(result);
       }

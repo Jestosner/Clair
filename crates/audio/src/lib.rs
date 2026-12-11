@@ -314,4 +314,38 @@ mod tests {
             .expect("cached clip");
         assert!(cached.from_cache);
     }
+
+    #[tokio::test]
+    #[ignore = "uses locally installed Piper voice in %APPDATA%\\Clair\\voices"]
+    async fn live_piper_synthesizes_full_french_sentence_offline() {
+        let voices_dir = PathBuf::from(std::env::var("APPDATA").expect("APPDATA"))
+            .join("Clair")
+            .join("voices");
+        let piper = LocalPiperTts::new(voices_dir);
+        let fr = LanguageCode::french();
+        let status = piper.status(&fr);
+        assert!(status.binary_found, "piper.exe should be installed");
+        assert!(
+            status.voice_model_found,
+            "French .onnx model should be installed"
+        );
+
+        let clip = piper
+            .synthesize("Il m'a posé un lapin hier soir, ça alors !", &fr)
+            .await
+            .expect("piper run")
+            .expect("synthesized wav");
+
+        assert_eq!(clip.source, AudioSource::PiperNeural);
+        assert_eq!(clip.mime_type, "audio/wav");
+        assert!(
+            clip.bytes.starts_with(b"RIFF"),
+            "expected valid RIFF WAV header"
+        );
+        assert!(
+            clip.bytes.len() > 20_000,
+            "expected natural spoken WAV bytes, got {}",
+            clip.bytes.len()
+        );
+    }
 }

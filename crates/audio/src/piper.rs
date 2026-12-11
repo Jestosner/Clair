@@ -8,6 +8,7 @@ use serde::Serialize;
 use tokio::io::AsyncWriteExt as _;
 use tokio::process::Command;
 use tokio::time::timeout;
+use tracing::warn;
 
 use crate::AudioSource;
 use crate::wikimedia::FetchedAudio;
@@ -67,30 +68,46 @@ impl LocalPiperTts {
             chrono_free_nonce()
         ));
 
-        let mut child = Command::new(&binary)
-            .arg("--model")
+        let mut cmd = Command::new(&binary);
+        cmd.arg("--model")
             .arg(&model_path)
             .arg("--output_file")
             .arg(&out_file)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped());
+
+        if let Some(bin_dir) = binary.parent() {
+            cmd.current_dir(bin_dir);
+        }
+
+        // Prevent a transient black console flash when spawning piper.exe from our GUI app.
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = cmd
             .spawn()
             .map_err(|err| CoreError::Platform(format!("failed to launch Piper TTS: {err}")))?;
 
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(phrase.as_bytes()).await.map_err(|err| {
+            let line = format!("{phrase}\n");
+            stdin.write_all(line.as_bytes()).await.map_err(|err| {
                 CoreError::Platform(format!("failed to write to Piper stdin: {err}"))
             })?;
             let _ = stdin.shutdown().await;
         }
 
-        let status = timeout(Duration::from_secs(10), child.wait())
+        let output = timeout(Duration::from_secs(10), child.wait_with_output())
             .await
             .map_err(|_| CoreError::Platform("local Piper TTS timed out".to_owned()))?
             .map_err(|err| CoreError::Platform(format!("Piper process wait failed: {err}")))?;
 
-        if !status.success() {
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            warn!(status = ?output.status.code(), stderr = %stderr.trim(), "Piper TTS exited with error");
             let _ = fs::remove_file(&out_file);
             return Ok(None);
         }
@@ -115,14 +132,17 @@ impl LocalPiperTts {
     }
 
     fn find_piper_binary(&self) -> Option<PathBuf> {
-        let local_exe = self
-            .voices_dir
-            .join(if cfg!(windows) { "piper.exe" } else { "piper" });
+        let exe_name = if cfg!(windows) { "piper.exe" } else { "piper" };
+        let nested_exe = self.voices_dir.join("piper").join(exe_name);
+        if nested_exe.is_file() {
+            return Some(nested_exe);
+        }
+
+        let local_exe = self.voices_dir.join(exe_name);
         if local_exe.is_file() {
             return Some(local_exe);
         }
 
-        let exe_name = if cfg!(windows) { "piper.exe" } else { "piper" };
         std::env::var_os("PATH").and_then(|paths| {
             std::env::split_paths(&paths)
                 .map(|dir| dir.join(exe_name))

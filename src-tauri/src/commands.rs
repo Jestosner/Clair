@@ -11,6 +11,7 @@ use clair_storage_sqlite::export::{export_anki_csv, export_json};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt as _;
+use tracing::info;
 
 use crate::error::CommandError;
 use crate::hotkey::{self, register_hotkey};
@@ -424,11 +425,22 @@ pub async fn resolve_pronunciation(
     source_lang: String,
 ) -> Result<Option<AudioClip>, CommandError> {
     let lang = LanguageCode::new(&source_lang).map_err(CommandError::from)?;
-    state
+    let clip = state
         .audio
         .resolve_pronunciation(&phrase, &lang)
         .await
-        .map_err(CommandError::from)
+        .map_err(CommandError::from)?;
+
+    if let Some(ref resolved) = clip {
+        info!(
+            source = ?resolved.source,
+            from_cache = resolved.from_cache,
+            lang = %lang,
+            "resolved pronunciation audio"
+        );
+    }
+
+    Ok(clip)
 }
 
 #[tauri::command]
