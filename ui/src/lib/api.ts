@@ -1,0 +1,103 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+import type {
+  ApiKeyStatus,
+  AppSettings,
+  CommandError,
+  Explanation,
+  Flashcard,
+  LookupHistoryEntry,
+  LookupResult,
+  LookupSnapshot,
+  NewFlashcard,
+  RatingPreview,
+  ReviewRating,
+  StudyStats,
+  UpdateFlashcard,
+} from "../types/clair";
+
+export const EVENT_LOOKUP_UPDATED = "clair://lookup-updated";
+
+export function parseCommandError(err: unknown): CommandError {
+  if (typeof err === "object" && err !== null && "message" in err && "code" in err) {
+    return err as CommandError;
+  }
+  if (err instanceof Error) {
+    return { code: "unknown", message: err.message };
+  }
+  return { code: "unknown", message: String(err) };
+}
+
+export const clairApi = {
+  getLatestLookup: () => invoke<LookupSnapshot>("get_latest_lookup"),
+
+  onLookupUpdated: (handler: (snapshot: LookupSnapshot) => void): Promise<UnlistenFn> =>
+    listen<LookupSnapshot>(EVENT_LOOKUP_UPDATED, (event) => handler(event.payload)),
+
+  explainText: (input: {
+    phrase: string;
+    context?: string | null;
+    followUpQuestion?: string | null;
+    previousExplanation?: Explanation | null;
+    forceRefresh?: boolean;
+  }) =>
+    invoke<LookupResult>("explain_text", {
+      input: {
+        phrase: input.phrase,
+        context: input.context ?? null,
+        followUpQuestion: input.followUpQuestion ?? null,
+        previousExplanation: input.previousExplanation ?? null,
+        forceRefresh: input.forceRefresh ?? false,
+      },
+    }),
+
+  triggerHotkeyLookupNow: () => invoke<void>("trigger_hotkey_lookup_now"),
+  setPopupPinned: (pinned: boolean) => invoke<void>("set_popup_pinned", { pinned }),
+  hidePopup: () => invoke<void>("hide_popup"),
+  openCompanionWindow: () => invoke<void>("open_companion_window"),
+
+  saveFlashcard: (draft: NewFlashcard) => invoke<Flashcard>("save_flashcard", { draft }),
+  updateFlashcard: (update: UpdateFlashcard) => invoke<Flashcard>("update_flashcard", { update }),
+  deleteFlashcard: (cardId: string) => invoke<void>("delete_flashcard", { cardId }),
+  listFlashcards: (sourceLang?: string, search?: string) =>
+    invoke<Flashcard[]>("list_flashcards", {
+      sourceLang: sourceLang || null,
+      search: search || null,
+    }),
+  listDueFlashcards: (sourceLang?: string, limit = 50) =>
+    invoke<Flashcard[]>("list_due_flashcards", {
+      sourceLang: sourceLang || null,
+      limit,
+    }),
+  previewCardRatings: (cardId: string) =>
+    invoke<RatingPreview>("preview_card_ratings", { cardId }),
+  submitReview: (cardId: string, rating: ReviewRating) =>
+    invoke<Flashcard>("submit_review", { cardId, rating }),
+  getStudyStats: () => invoke<StudyStats>("get_study_stats"),
+
+  listLookupHistory: (limit = 100) => invoke<LookupHistoryEntry[]>("list_lookup_history", { limit }),
+  clearLookupHistory: () => invoke<void>("clear_lookup_history"),
+
+  getSettings: () => invoke<AppSettings>("get_settings"),
+  updateSettings: (settings: AppSettings) => invoke<AppSettings>("update_settings", { settings }),
+  getApiKeyStatus: () => invoke<ApiKeyStatus>("get_api_key_status"),
+  setApiKey: (apiKey: string) => invoke<ApiKeyStatus>("set_api_key", { apiKey }),
+  deleteApiKey: () => invoke<ApiKeyStatus>("delete_api_key"),
+
+  exportCardsJson: () => invoke<string>("export_cards_json"),
+  exportCardsAnkiCsv: () => invoke<string>("export_cards_anki_csv"),
+};
+
+/** Helper to trigger a browser file download from an exported text payload. */
+export function downloadTextFile(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}

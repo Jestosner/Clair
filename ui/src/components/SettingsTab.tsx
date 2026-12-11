@@ -1,0 +1,320 @@
+import { useEffect, useState } from "react";
+import { Download, KeyRound, Save, ShieldCheck, Trash2 } from "lucide-react";
+
+import { clairApi, downloadTextFile, parseCommandError } from "../lib/api";
+import type { ApiKeyStatus, AppSettings } from "../types/clair";
+import { LANGUAGE_OPTIONS } from "../types/clair";
+
+export function SettingsTab() {
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [keyStatus, setKeyStatus] = useState<ApiKeyStatus | null>(null);
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    void Promise.all([clairApi.getSettings(), clairApi.getApiKeyStatus()]).then(([s, k]) => {
+      setSettings(s);
+      setKeyStatus(k);
+    });
+  }, []);
+
+  const handleSaveKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!apiKeyInput.trim()) return;
+    try {
+      const updated = await clairApi.setApiKey(apiKeyInput.trim());
+      setKeyStatus(updated);
+      setApiKeyInput("");
+      setNotice({
+        kind: "ok",
+        text: "Gemini API key stored securely in Windows Credential Manager.",
+      });
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    }
+  };
+
+  const handleDeleteKey = async () => {
+    try {
+      const updated = await clairApi.deleteApiKey();
+      setKeyStatus(updated);
+      setNotice({ kind: "ok", text: "Gemini API key removed from Credential Manager." });
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settings) return;
+    setSaving(true);
+    try {
+      const saved = await clairApi.updateSettings(settings);
+      setSettings(saved);
+      setNotice({ kind: "ok", text: "Settings saved and applied." });
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleExportJson = async () => {
+    try {
+      const json = await clairApi.exportCardsJson();
+      const date = new Date().toISOString().slice(0, 10);
+      downloadTextFile(`clair-backup-${date}.json`, json, "application/json;charset=utf-8");
+      setNotice({ kind: "ok", text: "Downloaded JSON backup." });
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    }
+  };
+
+  const handleExportCsv = async () => {
+    try {
+      const csv = await clairApi.exportCardsAnkiCsv();
+      const date = new Date().toISOString().slice(0, 10);
+      downloadTextFile(`clair-anki-${date}.csv`, csv, "text/csv;charset=utf-8");
+      setNotice({ kind: "ok", text: "Downloaded Anki-compatible CSV." });
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    }
+  };
+
+  if (!settings) {
+    return <div className="text-xs text-slate-500">Loading settings…</div>;
+  }
+
+  return (
+    <div className="max-w-2xl space-y-6">
+      {notice && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${
+            notice.kind === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200"
+              : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {/* Gemini API Key (Windows Credential Manager) */}
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <KeyRound className="h-4 w-4 text-indigo-500" />
+            Google Gemini API Key
+          </h3>
+          {keyStatus?.configured && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Stored ({keyStatus.maskedPreview})
+            </span>
+          )}
+        </div>
+
+        <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Get a free API key from{" "}
+          <span className="font-mono text-indigo-600 dark:text-indigo-400">
+            aistudio.google.com/apikey
+          </span>
+          . Your key is encrypted in Windows Credential Manager and never written to SQLite or
+          plaintext files.
+        </p>
+
+        <form onSubmit={handleSaveKey} className="flex gap-2">
+          <input
+            type="password"
+            value={apiKeyInput}
+            onChange={(e) => setApiKeyInput(e.target.value)}
+            placeholder={
+              keyStatus?.configured ? "Paste new key to replace existing…" : "AIzaSy…"
+            }
+            className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+          />
+          <button
+            type="submit"
+            className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+          >
+            Save Key
+          </button>
+          {keyStatus?.configured && (
+            <button
+              type="button"
+              onClick={() => void handleDeleteKey()}
+              title="Remove stored API key"
+              className="rounded-xl border border-slate-200 px-3 py-2 text-slate-500 hover:border-rose-200 hover:text-rose-600 dark:border-slate-700"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
+        </form>
+      </section>
+
+      {/* Languages, Hotkey, Model & System Preferences */}
+      <form
+        onSubmit={handleSaveSettings}
+        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+      >
+        <h3 className="text-sm font-semibold">Language &amp; Desktop Preferences</h3>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+            Learning Language (Source)
+            <select
+              value={settings.source_lang}
+              onChange={(e) => setSettings({ ...settings, source_lang: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+            Explanation Language (Target)
+            <select
+              value={settings.target_lang}
+              onChange={(e) => setSettings({ ...settings, target_lang: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+            Global Lookup Hotkey
+            <input
+              type="text"
+              value={settings.hotkey}
+              onChange={(e) => setSettings({ ...settings, hotkey: e.target.value })}
+              placeholder="Ctrl+Alt+T"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+          </label>
+
+          <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+            Gemini Model ID
+            <input
+              type="text"
+              value={settings.gemini_model}
+              onChange={(e) => setSettings({ ...settings, gemini_model: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+          </label>
+        </div>
+
+        <label className="block space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+          Max Highlighted Characters Guardrail
+          <input
+            type="number"
+            min={100}
+            max={10000}
+            value={settings.max_selection_chars}
+            onChange={(e) =>
+              setSettings({
+                ...settings,
+                max_selection_chars: Math.max(100, Number(e.target.value) || 1500),
+              })
+            }
+            className="w-40 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+          />
+        </label>
+
+        <div className="space-y-2.5 border-t border-slate-100 pt-3 dark:border-slate-800">
+          <label className="flex items-center justify-between text-xs">
+            <span className="font-medium text-slate-700 dark:text-slate-200">
+              Launch Clair quietly in system tray at Windows startup
+            </span>
+            <input
+              type="checkbox"
+              checked={settings.launch_at_startup}
+              onChange={(e) =>
+                setSettings({ ...settings, launch_at_startup: e.target.checked })
+              }
+              className="h-4 w-4 accent-indigo-600"
+            />
+          </label>
+
+          <div className="flex items-center justify-between text-xs">
+            <label className="flex items-center gap-2 font-medium text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={settings.daily_reminder_enabled}
+                onChange={(e) =>
+                  setSettings({ ...settings, daily_reminder_enabled: e.target.checked })
+                }
+                className="h-4 w-4 accent-indigo-600"
+              />
+              Gentle daily review notification (when cards are due)
+            </label>
+            <select
+              disabled={!settings.daily_reminder_enabled}
+              value={settings.daily_reminder_hour}
+              onChange={(e) =>
+                setSettings({ ...settings, daily_reminder_hour: Number(e.target.value) })
+              }
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950"
+            >
+              {Array.from({ length: 24 }, (_, hr) => (
+                <option key={hr} value={hr}>
+                  {String(hr).padStart(2, "0")}:00
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex justify-end pt-2">
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {saving ? "Saving…" : "Save Preferences"}
+          </button>
+        </div>
+      </form>
+
+      {/* Data Ownership & Anki Export */}
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <h3 className="text-sm font-semibold">Data Portability &amp; Backups</h3>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          All flashcards and FSRS memory live locally in{" "}
+          <span className="font-mono">%APPDATA%\Clair\clair.db</span>. Export anytime with zero
+          lock-in.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => void handleExportCsv()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export Anki CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExportJson()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export Full JSON Backup
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}

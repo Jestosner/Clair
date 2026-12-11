@@ -1,0 +1,168 @@
+export type Register = "formal" | "neutral" | "casual" | "slang";
+
+export type CardState = "new" | "learning" | "review" | "relearning";
+
+export type ReviewRating = "again" | "hard" | "good" | "easy";
+
+export interface IdiomNote {
+  expression: string;
+  literal: string;
+  meaning: string;
+}
+
+export interface ExampleSentence {
+  source: string;
+  translation: string;
+}
+
+export interface Explanation {
+  meaning: string;
+  literal_translation: string | null;
+  idioms: IdiomNote[];
+  register: Register;
+  grammar_notes: string[];
+  examples: ExampleSentence[];
+}
+
+export interface SrsState {
+  due: string;
+  stability: number;
+  difficulty: number;
+  elapsed_days: number;
+  scheduled_days: number;
+  reps: number;
+  lapses: number;
+  state: CardState;
+  last_review: string | null;
+}
+
+export interface Flashcard {
+  id: string;
+  source_lang: string;
+  target_lang: string;
+  phrase: string;
+  normalized_phrase: string;
+  context_sentence: string | null;
+  meaning: string;
+  literal_translation: string | null;
+  register: Register;
+  notes: string | null;
+  example: ExampleSentence | null;
+  srs: SrsState;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NewFlashcard {
+  source_lang: string;
+  target_lang: string;
+  phrase: string;
+  context_sentence: string | null;
+  meaning: string;
+  literal_translation: string | null;
+  register: Register;
+  notes: string | null;
+  example: ExampleSentence | null;
+}
+
+export interface UpdateFlashcard {
+  id: string;
+  phrase: string;
+  context_sentence: string | null;
+  meaning: string;
+  literal_translation: string | null;
+  register: Register;
+  notes: string | null;
+  example: ExampleSentence | null;
+}
+
+export interface RatingPreview {
+  again: string;
+  hard: string;
+  good: string;
+  easy: string;
+}
+
+export interface StudyStats {
+  total_cards: number;
+  due_now: number;
+  reviewed_today: number;
+  new_cards: number;
+  mastered_cards: number;
+}
+
+export interface LookupHistoryEntry {
+  id: number;
+  source_lang: string;
+  target_lang: string;
+  phrase: string;
+  normalized_phrase: string;
+  context: string | null;
+  explanation: Explanation;
+  created_at: string;
+}
+
+export interface AppSettings {
+  source_lang: string;
+  target_lang: string;
+  hotkey: string;
+  gemini_model: string;
+  max_selection_chars: number;
+  launch_at_startup: boolean;
+  daily_reminder_enabled: boolean;
+  daily_reminder_hour: number;
+}
+
+export interface ApiKeyStatus {
+  configured: boolean;
+  maskedPreview: string | null;
+}
+
+export interface CommandError {
+  code: string;
+  message: string;
+  retryAfterSecs?: number;
+  existingCardId?: string;
+}
+
+export interface LookupResult {
+  phrase: string;
+  normalizedPhrase: string;
+  sourceLang: string;
+  targetLang: string;
+  context: string | null;
+  explanation: Explanation;
+  fromCache: boolean;
+  existingCardId: string | null;
+}
+
+export type LookupSnapshot =
+  | { status: "idle" }
+  | {
+      status: "loading";
+      phrase: string;
+      sourceLang: string;
+      targetLang: string;
+    }
+  | {
+      status: "ready";
+      result: LookupResult;
+    }
+  | {
+      status: "error";
+      phrase: string | null;
+      error: CommandError;
+    };
+
+export const LANGUAGE_OPTIONS: { code: string; label: string }[] = [
+  { code: "fr", label: "French (fr)" },
+  { code: "en", label: "English (en)" },
+  { code: "es", label: "Spanish (es)" },
+  { code: "de", label: "German (de)" },
+  { code: "it", label: "Italian (it)" },
+  { code: "pt", label: "Portuguese (pt)" },
+  { code: "ar", label: "Arabic (ar)" },
+  { code: "ja", label: "Japanese (ja)" },
+  { code: "ko", label: "Korean (ko)" },
+  { code: "zh", label: "Chinese (zh)" },
+];
