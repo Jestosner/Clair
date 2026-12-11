@@ -11,7 +11,7 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-rust-version = "1.85"
+rust-version = "1.90"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -25,7 +25,9 @@ missing_panics_doc = "allow"
 
 [workspace.dependencies]
 chrono = { version = "0.4", features = ["serde"] }
+clair-core = { path = "crates/core" }
 rs-fsrs = "1.2"
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
