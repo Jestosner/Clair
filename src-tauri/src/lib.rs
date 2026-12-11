@@ -29,10 +29,7 @@ fn app_data_dir() -> PathBuf {
         .join("Clair")
 }
 
-/// Boots Clair's logging, SQLite database, audio cache, tray icon, global shortcut, and windows.
-pub fn run() {
-    init_logging();
-
+fn init_app_state() -> Option<(AppState, clair_core::AppSettings)> {
     let data_dir = app_data_dir();
     let db_path = data_dir.join("clair.db");
     info!(path = %db_path.display(), "opening Clair SQLite database");
@@ -41,7 +38,7 @@ pub fn run() {
         Ok(s) => Arc::new(s),
         Err(err) => {
             error!(error = %err, "fatal: failed to open Clair database");
-            return;
+            return None;
         }
     };
 
@@ -49,14 +46,11 @@ pub fn run() {
         Ok(a) => Arc::new(a),
         Err(err) => {
             error!(error = %err, "fatal: failed to initialize audio service");
-            return;
+            return None;
         }
     };
 
-    let initial_hotkey = storage
-        .load_settings()
-        .map_or_else(|_| clair_core::DEFAULT_HOTKEY.to_owned(), |s| s.hotkey);
-
+    let initial_settings = storage.load_settings().unwrap_or_default();
     let app_state = AppState::new(
         storage,
         Arc::new(FsrsScheduler::new()),
@@ -65,9 +59,30 @@ pub fn run() {
         audio,
     );
 
-    let start_minimized = std::env::args().any(|arg| arg == "--minimized");
+    Some((app_state, initial_settings))
+}
+
+/// Boots Clair's logging, SQLite database, audio cache, tray icon, global shortcut, and windows.
+pub fn run() {
+    init_logging();
+
+    let Some((app_state, initial_settings)) = init_app_state() else {
+        return;
+    };
+    let initial_hotkey = initial_settings.hotkey.clone();
+
+    let cli_minimized = std::env::args().any(|arg| arg == "--minimized" || arg == "--background");
+    let start_minimized = cli_minimized || initial_settings.start_minimized;
 
     let builder = tauri::Builder::default()
+        // Single-instance guard ensures Clair runs cleanly as a single background service:
+        // launching Clair again focuses the existing instance instead of spawning duplicates.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let requested_minimized = args.iter().any(|a| a == "--minimized" || a == "--background");
+            if !requested_minimized {
+                tray::show_companion_window(app);
+            }
+        }))
         .manage(app_state)
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -111,7 +126,10 @@ pub fn run() {
             commands::trigger_hotkey_lookup_now,
             commands::set_popup_pinned,
             commands::hide_popup,
+            commands::hide_companion_window,
             commands::open_companion_window,
+            commands::get_service_status,
+            commands::open_real_clips,
             commands::save_flashcard,
             commands::update_flashcard,
             commands::delete_flashcard,

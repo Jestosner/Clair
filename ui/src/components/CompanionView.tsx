@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { BookMarked, GraduationCap, History, Settings } from "lucide-react";
+import { BookMarked, GraduationCap, History, Minimize2, Settings } from "lucide-react";
 
 import { clairApi } from "../lib/api";
+import type { ServiceStatus } from "../types/clair";
 import { DeckTab } from "./DeckTab";
 import { HistoryTab } from "./HistoryTab";
 import { ReviewTab } from "./ReviewTab";
@@ -18,12 +19,12 @@ const NAV_ITEMS: { id: TabId; label: string; icon: typeof GraduationCap }[] = [
 
 export function CompanionView() {
   const [activeTab, setActiveTab] = useState<TabId>("review");
-  const [hotkey, setHotkey] = useState("Ctrl+Alt+T");
+  const [service, setService] = useState<ServiceStatus | null>(null);
 
   useEffect(() => {
     void clairApi
-      .getSettings()
-      .then((s) => setHotkey(s.hotkey))
+      .getServiceStatus()
+      .then(setService)
       .catch(() => {});
   }, [activeTab]);
 
@@ -62,15 +63,31 @@ export function CompanionView() {
           })}
         </nav>
 
-        <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
-          <p className="font-semibold text-slate-700 dark:text-slate-200">Background Ready</p>
-          <p className="mt-1 leading-relaxed">
-            Closing this window keeps Clair in your system tray so{" "}
+        <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50 p-3 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              Service Active
+            </span>
+            {service && (
+              <span className="font-mono text-[10px] text-slate-400">PID {service.pid}</span>
+            )}
+          </div>
+          <p className="leading-relaxed">
+            Highlight text anywhere &amp; press{" "}
             <kbd className="rounded bg-white px-1 py-0.5 font-mono text-[10px] shadow-2xs dark:bg-slate-800">
-              {hotkey}
-            </kbd>{" "}
-            works everywhere.
+              {service?.hotkey ?? "Ctrl+Alt+T"}
+            </kbd>
+            .
           </p>
+          <button
+            type="button"
+            onClick={() => void clairApi.hideCompanionWindow()}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            <Minimize2 className="h-3 w-3" />
+            Minimize to Tray
+          </button>
         </div>
       </aside>
 

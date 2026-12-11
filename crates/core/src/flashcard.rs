@@ -287,6 +287,8 @@ pub struct AppSettings {
     pub gemini_model: String,
     pub max_selection_chars: usize,
     pub launch_at_startup: bool,
+    #[serde(default)]
+    pub start_minimized: bool,
     pub daily_reminder_enabled: bool,
     pub daily_reminder_hour: u8,
 }
@@ -300,6 +302,7 @@ impl Default for AppSettings {
             gemini_model: DEFAULT_GEMINI_MODEL.to_owned(),
             max_selection_chars: DEFAULT_MAX_SELECTION_CHARS,
             launch_at_startup: false,
+            start_minimized: false,
             daily_reminder_enabled: false,
             daily_reminder_hour: 20,
         }

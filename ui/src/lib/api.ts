@@ -16,6 +16,7 @@ import type {
   NewFlashcard,
   RatingPreview,
   ReviewRating,
+  ServiceStatus,
   StudyStats,
   UpdateFlashcard,
 } from "../types/clair";
@@ -58,7 +59,11 @@ export const clairApi = {
   triggerHotkeyLookupNow: () => invoke<void>("trigger_hotkey_lookup_now"),
   setPopupPinned: (pinned: boolean) => invoke<void>("set_popup_pinned", { pinned }),
   hidePopup: () => invoke<void>("hide_popup"),
+  hideCompanionWindow: () => invoke<void>("hide_companion_window"),
   openCompanionWindow: () => invoke<void>("open_companion_window"),
+  getServiceStatus: () => invoke<ServiceStatus>("get_service_status"),
+  openRealClips: (phrase: string, sourceLang: string) =>
+    invoke<void>("open_real_clips", { phrase, sourceLang }),
 
   saveFlashcard: (draft: NewFlashcard) => invoke<Flashcard>("save_flashcard", { draft }),
   updateFlashcard: (update: UpdateFlashcard) => invoke<Flashcard>("update_flashcard", { update }),

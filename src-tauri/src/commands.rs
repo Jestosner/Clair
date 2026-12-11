@@ -9,7 +9,7 @@ use clair_core::{
 use clair_platform_win::GEMINI_API_KEY_SECRET;
 use clair_storage_sqlite::export::{export_anki_csv, export_json};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt as _;
 
 use crate::error::CommandError;
@@ -41,6 +41,16 @@ pub struct ApiKeyStatus {
 pub struct AudioStatus {
     pub cache: AudioCacheStats,
     pub piper: PiperStatus,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceStatus {
+    pub running: bool,
+    pub pid: u32,
+    pub autostart_enabled: bool,
+    pub start_minimized: bool,
+    pub hotkey: String,
 }
 
 #[tauri::command]
@@ -93,8 +103,72 @@ pub fn hide_popup(app: AppHandle, state: State<'_, AppState>) {
 }
 
 #[tauri::command]
+pub fn hide_companion_window(app: AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.hide();
+    }
+}
+
+#[tauri::command]
 pub fn open_companion_window(app: AppHandle) {
     show_companion_window(&app);
+}
+
+#[tauri::command]
+pub fn get_service_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ServiceStatus, CommandError> {
+    let settings = state.storage.load_settings().map_err(CommandError::from)?;
+    let autostart_enabled = app
+        .autolaunch()
+        .is_enabled()
+        .unwrap_or(settings.launch_at_startup);
+    Ok(ServiceStatus {
+        running: true,
+        pid: std::process::id(),
+        autostart_enabled,
+        start_minimized: settings.start_minimized,
+        hotkey: settings.hotkey,
+    })
+}
+
+/// Opens (or reuses) a dedicated first-party `WebView2` window directly on `YouGlish` so real
+/// `YouTube` native-speaker clips play reliably without iframe CORS/CSP/embed restrictions.
+#[tauri::command]
+pub fn open_real_clips(
+    app: AppHandle,
+    phrase: String,
+    source_lang: String,
+) -> Result<(), CommandError> {
+    let url_str = build_youglish_url(&phrase, &source_lang);
+    let url = Url::parse(&url_str)
+        .map_err(|err| CommandError::internal(format!("invalid YouGlish URL: {err}")))?;
+
+    let title = format!("Clair — Real Clips ({})", phrase.trim());
+
+    if let Some(existing) = app.get_webview_window("clips") {
+        let _ = existing.set_title(&title);
+        existing.navigate(url).map_err(|err| {
+            CommandError::internal(format!("failed to navigate clips window: {err}"))
+        })?;
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    WebviewWindowBuilder::new(&app, "clips", WebviewUrl::External(url))
+        .title(&title)
+        .inner_size(880.0, 680.0)
+        .min_inner_size(520.0, 440.0)
+        .center()
+        .build()
+        .map_err(|err| {
+            CommandError::internal(format!("failed to open Real Clips window: {err}"))
+        })?;
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -403,6 +477,46 @@ pub fn open_external_url(url: String) -> Result<(), CommandError> {
     Ok(())
 }
 
+fn build_youglish_url(phrase: &str, source_lang: &str) -> String {
+    let yg_lang = match source_lang.trim().to_ascii_lowercase().as_str() {
+        "en" => "english",
+        "es" => "spanish",
+        "de" => "german",
+        "it" => "italian",
+        "pt" => "portuguese",
+        "ar" => "arabic",
+        "ja" => "japanese",
+        "ko" => "korean",
+        "zh" => "chinese",
+        _ => "french",
+    };
+
+    let cleaned = phrase.trim().trim_matches(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '«' | '»' | '“' | '”' | '.' | ',' | '!' | '?' | ';' | ':' | '(' | ')'
+            )
+    });
+
+    let encoded = percent_encode_path_segment(cleaned);
+    format!("https://youglish.com/pronounce/{encoded}/{yg_lang}")
+}
+
+fn percent_encode_path_segment(input: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::with_capacity(input.len() * 2);
+    for &byte in input.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
 fn mask_api_key(key: &str) -> String {
     let chars: Vec<char> = key.chars().collect();
     if chars.len() <= 8 {
@@ -418,4 +532,25 @@ fn mask_api_key(key: &str) -> String {
         .rev()
         .collect();
     format!("{prefix}••••{suffix}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_clean_encoded_youglish_urls_for_french_and_accents() {
+        assert_eq!(
+            build_youglish_url("« Poser un lapin ! »", "fr"),
+            "https://youglish.com/pronounce/Poser%20un%20lapin/french"
+        );
+        assert_eq!(
+            build_youglish_url("ça va ?", "fr"),
+            "https://youglish.com/pronounce/%C3%A7a%20va/french"
+        );
+        assert_eq!(
+            build_youglish_url("hola", "es"),
+            "https://youglish.com/pronounce/hola/spanish"
+        );
+    }
 }

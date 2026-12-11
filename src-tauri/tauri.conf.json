@@ -39,7 +39,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' blob:; script-src 'self' https://youglish.com https://www.youtube.com https://s.ytimg.com; frame-src https://youglish.com https://www.youtube.com https://www.youtube-nocookie.com; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com https://youglish.com"
+      "csp": "default-src 'self' blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"
     }
   },
   "bundle": {

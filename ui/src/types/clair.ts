@@ -109,6 +109,7 @@ export interface AppSettings {
   gemini_model: string;
   max_selection_chars: number;
   launch_at_startup: boolean;
+  start_minimized: boolean;
   daily_reminder_enabled: boolean;
   daily_reminder_hour: number;
 }
@@ -143,6 +144,14 @@ export interface PiperStatus {
 export interface AudioStatus {
   cache: AudioCacheStats;
   piper: PiperStatus;
+}
+
+export interface ServiceStatus {
+  running: boolean;
+  pid: number;
+  autostartEnabled: boolean;
+  startMinimized: boolean;
+  hotkey: string;
 }
 
 export interface CommandError {

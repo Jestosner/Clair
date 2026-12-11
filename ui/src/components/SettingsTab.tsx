@@ -251,13 +251,27 @@ export function SettingsTab() {
         <div className="space-y-2.5 border-t border-slate-100 pt-3 dark:border-slate-800">
           <label className="flex items-center justify-between text-xs">
             <span className="font-medium text-slate-700 dark:text-slate-200">
-              Launch Clair quietly in system tray at Windows startup
+              Launch Clair automatically as a background service at Windows sign-in
             </span>
             <input
               type="checkbox"
               checked={settings.launch_at_startup}
               onChange={(e) =>
                 setSettings({ ...settings, launch_at_startup: e.target.checked })
+              }
+              className="h-4 w-4 accent-indigo-600"
+            />
+          </label>
+
+          <label className="flex items-center justify-between text-xs">
+            <span className="font-medium text-slate-700 dark:text-slate-200">
+              Start silently minimized in the system tray (no window on launch)
+            </span>
+            <input
+              type="checkbox"
+              checked={settings.start_minimized}
+              onChange={(e) =>
+                setSettings({ ...settings, start_minimized: e.target.checked })
               }
               className="h-4 w-4 accent-indigo-600"
             />
