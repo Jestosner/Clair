@@ -1,3 +1,25 @@
 //! Pure domain types, core traits, and spaced-repetition logic for Clair.
 //!
 //! This crate intentionally has zero OS, database, HTTP, or GUI dependencies.
+
+pub mod error;
+pub mod flashcard;
+pub mod models;
+pub mod scheduler;
+pub mod traits;
+
+pub use error::CoreError;
+pub use flashcard::{
+    AppSettings, CardId, CardState, DEFAULT_GEMINI_MODEL, DEFAULT_HOTKEY, ExportBundle, Flashcard,
+    LookupHistoryEntry, NewFlashcard, RatingPreview, ReviewRating, ReviewRecord, SrsState,
+    StudyStats, UpdateFlashcard,
+};
+pub use models::{
+    DEFAULT_MAX_SELECTION_CHARS, ExampleSentence, Explanation, IdiomNote, LanguageCode, Register,
+    normalize_phrase, validate_selection,
+};
+pub use scheduler::{FsrsScheduler, ScheduleOutcome, Scheduler, format_interval};
+pub use traits::{
+    AiProvider, BoxFuture, CapturedSelection, ExplainRequest, NewLookupRecord, SecretStore,
+    SelectionCapturer, Storage,
+};
