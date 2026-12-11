@@ -40,7 +40,7 @@ french_app/
 
 ## Prerequisites (Windows)
 
-- **Rust** (`>= 1.90`, `x86_64-pc-windows-msvc`) + Visual Studio Build Tools (**Desktop development with C++**)
+- **Rust** (`>= 1.92`, `x86_64-pc-windows-msvc`) + Visual Studio Build Tools (**Desktop development with C++**)
 - **Node.js** (`>= 20`) + `npm`
 - **WebView2** (pre-installed on Windows 10/11)
 - A free **Google Gemini API key** from [Google AI Studio](https://aistudio.google.com/apikey)
