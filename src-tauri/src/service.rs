@@ -1,0 +1,326 @@
+use chrono::Utc;
+use clair_ai_gemini::{GeminiConfig, GeminiProvider};
+use clair_core::{
+    AiProvider, CoreError, ExplainRequest, Explanation, NewLookupRecord, normalize_phrase,
+    validate_selection,
+};
+use clair_platform_win::GEMINI_API_KEY_SECRET;
+
+use crate::state::{AppState, LookupResult};
+
+/// Parameters for executing a phrase explanation lookup (initial, cached, refreshed, or follow-up).
+#[derive(Debug, Clone)]
+pub struct LookupOptions {
+    pub raw_phrase: String,
+    pub context: Option<String>,
+    pub follow_up_question: Option<String>,
+    pub previous_explanation: Option<Explanation>,
+    pub force_refresh: bool,
+}
+
+/// Core lookup orchestration shared by the global hotkey handler and manual popup requests.
+pub async fn perform_lookup(
+    state: &AppState,
+    options: LookupOptions,
+) -> Result<LookupResult, CoreError> {
+    let settings = state.storage.load_settings()?;
+    let phrase = validate_selection(&options.raw_phrase, settings.max_selection_chars)?;
+    let normalized = normalize_phrase(&phrase);
+
+    let has_extra_context = options
+        .context
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_follow_up = options
+        .follow_up_question
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    let allow_cache = !options.force_refresh && !has_extra_context && !has_follow_up;
+
+    let existing_card_id = state
+        .storage
+        .find_card_by_normalized(&normalized, &settings.source_lang)?
+        .map(|card| card.id.to_string());
+
+    if allow_cache
+        && let Some(cached) = state.storage.get_cached_explanation(
+            &normalized,
+            &settings.source_lang,
+            &settings.target_lang,
+        )?
+    {
+        return Ok(LookupResult {
+            phrase,
+            normalized_phrase: normalized,
+            source_lang: settings.source_lang,
+            target_lang: settings.target_lang,
+            context: options.context,
+            explanation: cached,
+            from_cache: true,
+            existing_card_id,
+        });
+    }
+
+    let api_key = state
+        .secrets
+        .get_secret(GEMINI_API_KEY_SECRET)?
+        .filter(|k| !k.trim().is_empty())
+        .ok_or(CoreError::AiAuthMissing)?;
+
+    let provider =
+        GeminiProvider::new(GeminiConfig::new(api_key).with_model(settings.gemini_model))?;
+    let request = ExplainRequest {
+        phrase: phrase.clone(),
+        source_lang: settings.source_lang.clone(),
+        target_lang: settings.target_lang.clone(),
+        context: options.context.clone(),
+        follow_up_question: options.follow_up_question,
+        previous_explanation: options.previous_explanation,
+    };
+
+    let explanation = provider.explain(&request).await?;
+    let now = Utc::now();
+
+    // Only overwrite the canonical phrase cache when this isn't a one-off follow-up question.
+    if !has_follow_up {
+        state.storage.put_cached_explanation(&NewLookupRecord {
+            phrase: &phrase,
+            normalized_phrase: &normalized,
+            source_lang: &settings.source_lang,
+            target_lang: &settings.target_lang,
+            context: options.context.as_deref(),
+            explanation: &explanation,
+            now,
+        })?;
+    }
+
+    Ok(LookupResult {
+        phrase,
+        normalized_phrase: normalized,
+        source_lang: settings.source_lang,
+        target_lang: settings.target_lang,
+        context: options.context,
+        explanation,
+        from_cache: false,
+        existing_card_id,
+    })
+}
+
+/// Axis-aligned rectangle in physical desktop coordinates (pixels).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Computes an on-screen `(x, y)` anchor for the floating Lookup Popup near `cursor`,
+/// clamping cleanly inside `monitor` bounds so it never clips off-screen.
+#[must_use]
+pub fn compute_popup_position(
+    cursor: (i32, i32),
+    popup_size: (i32, i32),
+    monitor: ScreenRect,
+) -> (i32, i32) {
+    const OFFSET: i32 = 16;
+    const MARGIN: i32 = 12;
+
+    let (cursor_x, cursor_y) = cursor;
+    let (popup_width, popup_height) = popup_size;
+
+    let min_x = monitor.x + MARGIN;
+    let max_x = (monitor.x + monitor.width - popup_width - MARGIN).max(min_x);
+    let min_y = monitor.y + MARGIN;
+    let max_y = (monitor.y + monitor.height - popup_height - MARGIN).max(min_y);
+
+    // Prefer below-right of cursor; flip above/left if near bottom or right screen edge.
+    let preferred_x = if cursor_x + OFFSET + popup_width <= monitor.x + monitor.width - MARGIN {
+        cursor_x + OFFSET
+    } else {
+        cursor_x - popup_width - OFFSET
+    };
+
+    let preferred_y = if cursor_y + OFFSET + popup_height <= monitor.y + monitor.height - MARGIN {
+        cursor_y + OFFSET
+    } else {
+        cursor_y - popup_height - OFFSET
+    };
+
+    (
+        preferred_x.clamp(min_x, max_x),
+        preferred_y.clamp(min_y, max_y),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use clair_core::{
+        CapturedSelection, Flashcard, FsrsScheduler, LanguageCode, NewFlashcard, Register,
+        SecretStore, SelectionCapturer, Storage,
+    };
+    use clair_storage_sqlite::SqliteStorage;
+
+    use super::*;
+
+    struct DummyCapturer;
+    impl SelectionCapturer for DummyCapturer {
+        fn capture_selection(&self, _max_chars: usize) -> Result<CapturedSelection, CoreError> {
+            Err(CoreError::EmptySelection)
+        }
+    }
+
+    struct EmptySecretStore;
+    impl SecretStore for EmptySecretStore {
+        fn get_secret(&self, _key: &str) -> Result<Option<String>, CoreError> {
+            Ok(None)
+        }
+        fn set_secret(&self, _key: &str, _value: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn delete_secret(&self, _key: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn popup_positions_near_cursor_and_flips_away_from_screen_edges() {
+        let primary = ScreenRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+
+        // Center of 1920x1080 monitor -> below-right of cursor.
+        assert_eq!(
+            compute_popup_position((500, 400), (440, 480), primary),
+            (516, 416)
+        );
+
+        // Near bottom-right corner -> flips cleanly above and left of cursor.
+        let (x, y) = compute_popup_position((1880, 1040), (440, 480), primary);
+        assert!(x >= 12 && x + 440 <= 1908);
+        assert!(y >= 12 && y + 480 <= 1068);
+        assert!(x < 1880 && y < 1040);
+
+        // Multi-monitor negative-origin secondary monitor (left of primary).
+        let secondary = ScreenRect {
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let (sx, sy) = compute_popup_position((-200, 100), (440, 480), secondary);
+        assert!(sx >= -1908 && sx + 440 <= -12);
+        assert_eq!(sy, 116);
+    }
+
+    #[tokio::test]
+    async fn perform_lookup_serves_cache_offline_and_enforces_guardrails() {
+        let storage = Arc::new(SqliteStorage::open_in_memory().expect("in-memory sqlite"));
+        let now = Utc::now();
+        let fr = LanguageCode::french();
+        let en = LanguageCode::english();
+        let exp = Explanation {
+            meaning: "To feel down".to_owned(),
+            literal_translation: Some("To have the cockroach".to_owned()),
+            idioms: vec![],
+            register: Register::Casual,
+            grammar_notes: vec![],
+            examples: vec![],
+        };
+
+        storage
+            .put_cached_explanation(&NewLookupRecord {
+                phrase: "Avoir le cafard",
+                normalized_phrase: "avoir le cafard",
+                source_lang: &fr,
+                target_lang: &en,
+                context: None,
+                explanation: &exp,
+                now,
+            })
+            .expect("seed cache");
+
+        let card = Flashcard::from_draft(
+            NewFlashcard {
+                source_lang: fr,
+                target_lang: en,
+                phrase: "Avoir le cafard".to_owned(),
+                context_sentence: None,
+                meaning: "To feel down".to_owned(),
+                literal_translation: Some("To have the cockroach".to_owned()),
+                register: Register::Casual,
+                notes: None,
+                example: None,
+            },
+            now,
+        )
+        .expect("draft");
+        storage.insert_card(&card).expect("seed card");
+
+        let state = AppState::new(
+            storage,
+            Arc::new(FsrsScheduler::new()),
+            Arc::new(DummyCapturer),
+            Arc::new(EmptySecretStore),
+        );
+
+        // 1. Cached lookup succeeds offline (zero API key!) and links existing card.
+        let cached = perform_lookup(
+            &state,
+            LookupOptions {
+                raw_phrase: "  AVOIR  le cafard ".to_owned(),
+                context: None,
+                follow_up_question: None,
+                previous_explanation: None,
+                force_refresh: false,
+            },
+        )
+        .await
+        .expect("cache hit");
+        assert!(cached.from_cache);
+        assert_eq!(
+            cached.existing_card_id.as_deref(),
+            Some(card.id.to_string().as_str())
+        );
+        assert_eq!(cached.explanation.meaning, "To feel down");
+
+        // 2. Uncached lookup without API key returns AiAuthMissing cleanly.
+        let missing_key = perform_lookup(
+            &state,
+            LookupOptions {
+                raw_phrase: "Ça marche".to_owned(),
+                context: None,
+                follow_up_question: None,
+                previous_explanation: None,
+                force_refresh: false,
+            },
+        )
+        .await;
+        assert_eq!(missing_key.unwrap_err(), CoreError::AiAuthMissing);
+
+        // 3. Oversized selection is blocked by the 1,500-char guardrail.
+        let too_long = perform_lookup(
+            &state,
+            LookupOptions {
+                raw_phrase: "é".repeat(1_501),
+                context: None,
+                follow_up_question: None,
+                previous_explanation: None,
+                force_refresh: false,
+            },
+        )
+        .await;
+        assert_eq!(
+            too_long.unwrap_err(),
+            CoreError::SelectionTooLong {
+                actual: 1_501,
+                max: 1_500
+            }
+        );
+    }
+}

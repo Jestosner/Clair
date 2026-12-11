@@ -1,0 +1,349 @@
+#![allow(clippy::needless_pass_by_value)]
+
+use chrono::Utc;
+use clair_core::{
+    AppSettings, CardId, Explanation, Flashcard, LanguageCode, LookupHistoryEntry, NewFlashcard,
+    RatingPreview, ReviewRating, StudyStats, UpdateFlashcard,
+};
+use clair_platform_win::GEMINI_API_KEY_SECRET;
+use clair_storage_sqlite::export::{export_anki_csv, export_json};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_autostart::ManagerExt as _;
+
+use crate::error::CommandError;
+use crate::hotkey::{self, register_hotkey};
+use crate::service::{LookupOptions, perform_lookup};
+use crate::state::{AppState, LookupResult, LookupSnapshot};
+use crate::tray::{refresh_tray_due_count, show_companion_window};
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExplainCommandInput {
+    pub phrase: String,
+    pub context: Option<String>,
+    pub follow_up_question: Option<String>,
+    pub previous_explanation: Option<Explanation>,
+    #[serde(default)]
+    pub force_refresh: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKeyStatus {
+    pub configured: bool,
+    pub masked_preview: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_latest_lookup(state: State<'_, AppState>) -> LookupSnapshot {
+    state.get_latest_lookup()
+}
+
+#[tauri::command]
+pub async fn explain_text(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: ExplainCommandInput,
+) -> Result<LookupResult, CommandError> {
+    let result = perform_lookup(
+        &state,
+        LookupOptions {
+            raw_phrase: input.phrase,
+            context: input.context,
+            follow_up_question: input.follow_up_question,
+            previous_explanation: input.previous_explanation,
+            force_refresh: input.force_refresh,
+        },
+    )
+    .await
+    .map_err(CommandError::from)?;
+
+    state.set_latest_lookup(LookupSnapshot::Ready {
+        result: Box::new(result.clone()),
+    });
+    let _ = app;
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn trigger_hotkey_lookup_now(app: AppHandle) {
+    hotkey::trigger_selection_lookup(app);
+}
+
+#[tauri::command]
+pub fn set_popup_pinned(state: State<'_, AppState>, pinned: bool) {
+    state.set_popup_pinned(pinned);
+}
+
+#[tauri::command]
+pub fn hide_popup(app: AppHandle, state: State<'_, AppState>) {
+    state.set_popup_pinned(false);
+    if let Some(popup) = app.get_webview_window("popup") {
+        let _ = popup.hide();
+    }
+}
+
+#[tauri::command]
+pub fn open_companion_window(app: AppHandle) {
+    show_companion_window(&app);
+}
+
+#[tauri::command]
+pub fn save_flashcard(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    draft: NewFlashcard,
+) -> Result<Flashcard, CommandError> {
+    let card = Flashcard::from_draft(draft, Utc::now()).map_err(CommandError::from)?;
+    state
+        .storage
+        .insert_card(&card)
+        .map_err(CommandError::from)?;
+    refresh_tray_due_count(&app);
+    Ok(card)
+}
+
+#[tauri::command]
+pub fn update_flashcard(
+    state: State<'_, AppState>,
+    update: UpdateFlashcard,
+) -> Result<Flashcard, CommandError> {
+    state
+        .storage
+        .update_card(&update, Utc::now())
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn delete_flashcard(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    card_id: String,
+) -> Result<(), CommandError> {
+    let id = CardId::parse(&card_id).map_err(CommandError::from)?;
+    state.storage.delete_card(id).map_err(CommandError::from)?;
+    refresh_tray_due_count(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_flashcards(
+    state: State<'_, AppState>,
+    source_lang: Option<String>,
+    search: Option<String>,
+) -> Result<Vec<Flashcard>, CommandError> {
+    let lang = source_lang
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(LanguageCode::new)
+        .transpose()
+        .map_err(CommandError::from)?;
+
+    state
+        .storage
+        .list_cards(lang.as_ref(), search.as_deref())
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn list_due_flashcards(
+    state: State<'_, AppState>,
+    source_lang: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<Flashcard>, CommandError> {
+    let lang = source_lang
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(LanguageCode::new)
+        .transpose()
+        .map_err(CommandError::from)?;
+
+    state
+        .storage
+        .list_due_cards(Utc::now(), lang.as_ref(), limit.unwrap_or(50))
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn preview_card_ratings(
+    state: State<'_, AppState>,
+    card_id: String,
+) -> Result<RatingPreview, CommandError> {
+    let id = CardId::parse(&card_id).map_err(CommandError::from)?;
+    let card = state
+        .storage
+        .get_card(id)
+        .map_err(CommandError::from)?
+        .ok_or_else(|| CommandError::from(clair_core::CoreError::NotFound(card_id)))?;
+
+    Ok(state.scheduler.preview(&card.srs, Utc::now()))
+}
+
+#[tauri::command]
+pub fn submit_review(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    card_id: String,
+    rating: ReviewRating,
+) -> Result<Flashcard, CommandError> {
+    let id = CardId::parse(&card_id).map_err(CommandError::from)?;
+    let now = Utc::now();
+    let card = state
+        .storage
+        .get_card(id)
+        .map_err(CommandError::from)?
+        .ok_or_else(|| CommandError::from(clair_core::CoreError::NotFound(card_id.clone())))?;
+
+    let outcome = state.scheduler.schedule(id, &card.srs, rating, now);
+    state
+        .storage
+        .record_review(id, &outcome.next_srs, &outcome.review_record, now)
+        .map_err(CommandError::from)?;
+
+    refresh_tray_due_count(&app);
+
+    state
+        .storage
+        .get_card(id)
+        .map_err(CommandError::from)?
+        .ok_or_else(|| CommandError::from(clair_core::CoreError::NotFound(card_id)))
+}
+
+#[tauri::command]
+pub fn get_study_stats(state: State<'_, AppState>) -> Result<StudyStats, CommandError> {
+    state
+        .storage
+        .study_stats(Utc::now())
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn list_lookup_history(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<LookupHistoryEntry>, CommandError> {
+    state
+        .storage
+        .list_history(limit.unwrap_or(100))
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn clear_lookup_history(state: State<'_, AppState>) -> Result<(), CommandError> {
+    state.storage.clear_history().map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, CommandError> {
+    state.storage.load_settings().map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn update_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<AppSettings, CommandError> {
+    let previous = state.storage.load_settings().map_err(CommandError::from)?;
+
+    if settings.hotkey != previous.hotkey {
+        register_hotkey(&app, &settings.hotkey, Some(&previous.hotkey))
+            .map_err(CommandError::from)?;
+    }
+
+    if settings.launch_at_startup != previous.launch_at_startup {
+        let autolaunch = app.autolaunch();
+        let res = if settings.launch_at_startup {
+            autolaunch.enable()
+        } else {
+            autolaunch.disable()
+        };
+        if let Err(err) = res {
+            return Err(CommandError::internal(format!(
+                "failed to update Windows startup entry: {err}"
+            )));
+        }
+    }
+
+    state
+        .storage
+        .save_settings(&settings)
+        .map_err(CommandError::from)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn get_api_key_status(state: State<'_, AppState>) -> Result<ApiKeyStatus, CommandError> {
+    let secret = state
+        .secrets
+        .get_secret(GEMINI_API_KEY_SECRET)
+        .map_err(CommandError::from)?;
+
+    let masked = secret.as_deref().map(mask_api_key);
+    Ok(ApiKeyStatus {
+        configured: masked.is_some(),
+        masked_preview: masked,
+    })
+}
+
+#[tauri::command]
+pub fn set_api_key(
+    state: State<'_, AppState>,
+    api_key: String,
+) -> Result<ApiKeyStatus, CommandError> {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        return Err(CommandError::from(clair_core::CoreError::AiAuthMissing));
+    }
+
+    state
+        .secrets
+        .set_secret(GEMINI_API_KEY_SECRET, trimmed)
+        .map_err(CommandError::from)?;
+
+    Ok(ApiKeyStatus {
+        configured: true,
+        masked_preview: Some(mask_api_key(trimmed)),
+    })
+}
+
+#[tauri::command]
+pub fn delete_api_key(state: State<'_, AppState>) -> Result<ApiKeyStatus, CommandError> {
+    state
+        .secrets
+        .delete_secret(GEMINI_API_KEY_SECRET)
+        .map_err(CommandError::from)?;
+
+    Ok(ApiKeyStatus {
+        configured: false,
+        masked_preview: None,
+    })
+}
+
+#[tauri::command]
+pub fn export_cards_json(state: State<'_, AppState>) -> Result<String, CommandError> {
+    export_json(state.storage.as_ref(), Utc::now()).map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn export_cards_anki_csv(state: State<'_, AppState>) -> Result<String, CommandError> {
+    export_anki_csv(state.storage.as_ref()).map_err(CommandError::from)
+}
+
+fn mask_api_key(key: &str) -> String {
+    let chars: Vec<char> = key.chars().collect();
+    if chars.len() <= 8 {
+        return "••••••••".to_owned();
+    }
+    let prefix: String = chars.iter().take(4).collect();
+    let suffix: String = chars
+        .iter()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{prefix}••••{suffix}")
+}

@@ -5,6 +5,7 @@ members = [
     "crates/storage-sqlite",
     "crates/ai-gemini",
     "crates/platform-win",
+    "src-tauri",
 ]
 
 [workspace.package]
@@ -26,17 +27,34 @@ missing_panics_doc = "allow"
 [workspace.dependencies]
 arboard = { version = "3.7", default-features = false }
 chrono = { version = "0.4", features = ["serde"] }
+clair-ai-gemini = { path = "crates/ai-gemini" }
 clair-core = { path = "crates/core" }
+clair-platform-win = { path = "crates/platform-win" }
+clair-storage-sqlite = { path = "crates/storage-sqlite" }
+dirs = "7"
 keyring = { version = "3.6", features = ["windows-native"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "http2", "charset", "system-proxy"] }
 rs-fsrs = "1.2"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tauri = { version = "2.12", features = ["tray-icon"] }
+tauri-build = "2.7"
+tauri-plugin-autostart = "2.7"
+tauri-plugin-global-shortcut = "2.4"
+tauri-plugin-notification = "2.8"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 wiremock = "0.6"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = "s"
+strip = true
 
 
