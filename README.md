@@ -82,5 +82,5 @@ Installers are written to `target/release/bundle/nsis/` and `target/release/bund
 ## Storage & Privacy
 
 - **Database:** `%APPDATA%\Clair\clair.db` (local SQLite; export anytime as JSON backup or Anki CSV in Settings)
-- **API Key:** Stored exclusively in **Windows Credential Manager** under `dev.clair.app`
+- **API Key:** Stored exclusively in **Windows Credential Manager** under `dev.clair.desktop`
 - **Guardrail:** Selections over `1,500` Unicode characters (configurable) are blocked before hitting the API

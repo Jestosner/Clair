@@ -2,7 +2,7 @@ use clair_core::{CoreError, SecretStore};
 use keyring::{Entry, Error as KeyringError};
 
 /// Service identifier registered in Windows Credential Manager.
-pub const CREDENTIAL_SERVICE: &str = "dev.clair.app";
+pub const CREDENTIAL_SERVICE: &str = "dev.clair.desktop";
 
 /// Canonical key name for the user's Google Gemini API key.
 pub const GEMINI_API_KEY_SECRET: &str = "gemini_api_key";
