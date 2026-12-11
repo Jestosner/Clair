@@ -16,6 +16,7 @@ All domain rules sit in pure Rust at the center, while OS APIs, SQLite, HTTP, an
 french_app/
 ├── Cargo.toml                   # Virtual Cargo workspace + strict pedantic lints + release profile
 ├── crates/
+│   ├── audio/                   # Zero-token human audio: permanent disk cache, Wikimedia/Lingua Libre, & Piper ONNX
 │   ├── core/                    # Pure domain models, UTF-8 guardrails, FSRS scheduler, & core traits
 │   ├── storage-sqlite/          # Bundled SQLite (WAL + user_version migrations), cache, history, JSON/CSV export
 │   ├── ai-gemini/               # Async Google Gemini REST client (structured JSON schema + wiremock tests)
@@ -29,12 +30,13 @@ french_app/
 
 | Crate | What It Demonstrates |
 | :--- | :--- |
+| `crates/audio` | Permanent SHA-256 atomic disk cache, Wikimedia Commons / Lingua Libre exact-match native human recordings (`0` LLM tokens), optional offline `Piper` ONNX neural TTS, `wiremock` cache-hit verification |
 | `crates/core` | Newtype pattern (`LanguageCode`, `CardId`), algebraic enums (`Register`, `CardState`), UTF-8 `.chars().count()` vs `.len()`, single-allocation Unicode normalization, `thiserror` typed errors, object-safe async traits (`BoxFuture`), wrapping `rs-fsrs` behind a `Scheduler` trait |
 | `crates/storage-sqlite` | Statically bundled SQLite 3 (`rusqlite`), WAL + foreign keys pragmas, transactional `PRAGMA user_version` migrations, thread-safe `Mutex<Connection>`, RFC-4180 CSV & JSON exports, fast in-memory integration tests |
 | `crates/ai-gemini` | `reqwest` with Windows native Schannel TLS, API key sent strictly in `x-goog-api-key` header (never URL), Gemini `responseSchema` structured JSON enforcement, HTTP 401/403/429 classification, deterministic `wiremock` tests |
 | `crates/platform-win` | Workspace-wide `unsafe_code = "forbid"` relaxed strictly to an isolated `win32.rs` FFI module with `// SAFETY:` comments, RAII `Drop` `ClipboardGuard` restoring clipboard even on error, modifier release before `SendInput` `Ctrl+C`, DPAPI Windows Credential Manager via `keyring` |
 | `src-tauri` | `Arc<dyn Trait>` dependency injection in Tauri `AppState`, `spawn_blocking` for Win32 capture so the UI never freezes, snapshot + event hydration eliminating WebView mount race conditions, multi-monitor popup clamping, close-to-tray lifecycle |
-| `ui/` | Clean `PronunciationProvider` seam (`ui/src/lib/pronunciation.ts`) so v1 Web Speech API can later swap in authentic native audio/video pronunciation clips without changing UI components |
+| `ui/` | Multi-tier `HybridHumanPronunciation` provider (`ui/src/lib/pronunciation.ts`) playing cached/human/neural audio via `<audio>` with Web Speech fallback, plus collapsible **YouGlish** real native video clips (`ui/src/components/YouGlishPanel.tsx`) |
 
 ---
 

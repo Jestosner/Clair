@@ -157,6 +157,7 @@ pub fn compute_popup_position(
 mod tests {
     use std::sync::Arc;
 
+    use clair_audio::AudioService;
     use clair_core::{
         CapturedSelection, Flashcard, FsrsScheduler, LanguageCode, NewFlashcard, Register,
         SecretStore, SelectionCapturer, Storage,
@@ -218,6 +219,23 @@ mod tests {
         assert_eq!(sy, 116);
     }
 
+    fn build_test_state(storage: Arc<SqliteStorage>) -> AppState {
+        let audio = Arc::new(
+            AudioService::new(
+                std::env::temp_dir().join("clair-test-audio"),
+                std::env::temp_dir().join("clair-test-voices"),
+            )
+            .expect("audio service"),
+        );
+        AppState::new(
+            storage,
+            Arc::new(FsrsScheduler::new()),
+            Arc::new(DummyCapturer),
+            Arc::new(EmptySecretStore),
+            audio,
+        )
+    }
+
     #[tokio::test]
     async fn perform_lookup_serves_cache_offline_and_enforces_guardrails() {
         let storage = Arc::new(SqliteStorage::open_in_memory().expect("in-memory sqlite"));
@@ -262,12 +280,7 @@ mod tests {
         .expect("draft");
         storage.insert_card(&card).expect("seed card");
 
-        let state = AppState::new(
-            storage,
-            Arc::new(FsrsScheduler::new()),
-            Arc::new(DummyCapturer),
-            Arc::new(EmptySecretStore),
-        );
+        let state = build_test_state(storage);
 
         // 1. Cached lookup succeeds offline (zero API key!) and links existing card.
         let cached = perform_lookup(

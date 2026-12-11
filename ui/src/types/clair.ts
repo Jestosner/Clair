@@ -118,6 +118,33 @@ export interface ApiKeyStatus {
   maskedPreview: string | null;
 }
 
+export type AudioSource = "wikimedia_human" | "piper_neural";
+
+export interface AudioClip {
+  audioBase64: string;
+  mimeType: string;
+  source: AudioSource;
+  attribution: string | null;
+  fromCache: boolean;
+}
+
+export interface AudioCacheStats {
+  clipCount: number;
+  totalBytes: number;
+}
+
+export interface PiperStatus {
+  binaryFound: boolean;
+  voiceModelFound: boolean;
+  voicesDir: string;
+  activeModel: string | null;
+}
+
+export interface AudioStatus {
+  cache: AudioCacheStats;
+  piper: PiperStatus;
+}
+
 export interface CommandError {
   code: string;
   message: string;

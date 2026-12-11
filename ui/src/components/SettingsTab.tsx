@@ -1,21 +1,27 @@
 import { useEffect, useState } from "react";
-import { Download, KeyRound, Save, ShieldCheck, Trash2 } from "lucide-react";
+import { Download, KeyRound, Save, ShieldCheck, Trash2, Volume2 } from "lucide-react";
 
 import { clairApi, downloadTextFile, parseCommandError } from "../lib/api";
-import type { ApiKeyStatus, AppSettings } from "../types/clair";
+import type { ApiKeyStatus, AppSettings, AudioStatus } from "../types/clair";
 import { LANGUAGE_OPTIONS } from "../types/clair";
 
 export function SettingsTab() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [keyStatus, setKeyStatus] = useState<ApiKeyStatus | null>(null);
+  const [audioStatus, setAudioStatus] = useState<AudioStatus | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    void Promise.all([clairApi.getSettings(), clairApi.getApiKeyStatus()]).then(([s, k]) => {
+    void Promise.all([
+      clairApi.getSettings(),
+      clairApi.getApiKeyStatus(),
+      clairApi.getAudioStatus(),
+    ]).then(([s, k, a]) => {
       setSettings(s);
       setKeyStatus(k);
+      setAudioStatus(a);
     });
   }, []);
 
@@ -77,6 +83,16 @@ export function SettingsTab() {
       const date = new Date().toISOString().slice(0, 10);
       downloadTextFile(`clair-anki-${date}.csv`, csv, "text/csv;charset=utf-8");
       setNotice({ kind: "ok", text: "Downloaded Anki-compatible CSV." });
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    }
+  };
+
+  const handleClearAudioCache = async () => {
+    try {
+      const nextCache = await clairApi.clearAudioCache();
+      setAudioStatus((prev) => (prev ? { ...prev, cache: nextCache } : null));
+      setNotice({ kind: "ok", text: "Cleared local pronunciation audio cache." });
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
     }
@@ -287,6 +303,70 @@ export function SettingsTab() {
           </button>
         </div>
       </form>
+
+      {/* Authentic Pronunciation & Local Audio Cache */}
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <Volume2 className="h-4 w-4 text-indigo-500" />
+            Human Pronunciation &amp; Offline Audio
+          </h3>
+          {audioStatus && (
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              {audioStatus.cache.clipCount} cached (
+              {(audioStatus.cache.totalBytes / 1024).toFixed(1)} KB)
+            </span>
+          )}
+        </div>
+
+        <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Clair uses <strong>zero LLM tokens</strong> for audio: it checks your local cache first,
+          fetches CC-licensed native human recordings from{" "}
+          <strong>Lingua Libre / Wikimedia Commons</strong>, optionally synthesizes full sentences
+          offline with <strong>Piper ONNX</strong>, and offers real YouTube clips via{" "}
+          <strong>YouGlish</strong>.
+        </p>
+
+        {audioStatus && (
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                Optional Local Neural TTS (Piper ONNX)
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  audioStatus.piper.binaryFound && audioStatus.piper.voiceModelFound
+                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                    : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                }`}
+              >
+                {audioStatus.piper.binaryFound && audioStatus.piper.voiceModelFound
+                  ? `Active (${audioStatus.piper.activeModel})`
+                  : "Not installed (optional)"}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              For offline neural synthesis of full sentences, drop{" "}
+              <code className="font-mono">piper.exe</code> and a French voice model (e.g.{" "}
+              <code className="font-mono">fr_FR-siwis-medium.onnx</code> +{" "}
+              <code className="font-mono">.onnx.json</code>) into{" "}
+              <code className="font-mono break-all">{audioStatus.piper.voicesDir}</code>.
+            </p>
+          </div>
+        )}
+
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => void handleClearAudioCache()}
+            disabled={!audioStatus || audioStatus.cache.clipCount === 0}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-rose-200 hover:text-rose-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Clear Audio Cache
+          </button>
+        </div>
+      </section>
 
       {/* Data Ownership & Anki Export */}
       <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">

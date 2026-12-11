@@ -1,6 +1,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use chrono::Utc;
+use clair_audio::{AudioCacheStats, AudioClip, PiperStatus};
 use clair_core::{
     AppSettings, CardId, Explanation, Flashcard, LanguageCode, LookupHistoryEntry, NewFlashcard,
     RatingPreview, ReviewRating, StudyStats, UpdateFlashcard,
@@ -33,6 +34,13 @@ pub struct ExplainCommandInput {
 pub struct ApiKeyStatus {
     pub configured: bool,
     pub masked_preview: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioStatus {
+    pub cache: AudioCacheStats,
+    pub piper: PiperStatus,
 }
 
 #[tauri::command]
@@ -329,6 +337,70 @@ pub fn export_cards_json(state: State<'_, AppState>) -> Result<String, CommandEr
 #[tauri::command]
 pub fn export_cards_anki_csv(state: State<'_, AppState>) -> Result<String, CommandError> {
     export_anki_csv(state.storage.as_ref()).map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn resolve_pronunciation(
+    state: State<'_, AppState>,
+    phrase: String,
+    source_lang: String,
+) -> Result<Option<AudioClip>, CommandError> {
+    let lang = LanguageCode::new(&source_lang).map_err(CommandError::from)?;
+    state
+        .audio
+        .resolve_pronunciation(&phrase, &lang)
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn get_audio_status(
+    state: State<'_, AppState>,
+    source_lang: Option<String>,
+) -> Result<AudioStatus, CommandError> {
+    let lang = match source_lang.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(raw) => LanguageCode::new(raw).map_err(CommandError::from)?,
+        None => state
+            .storage
+            .load_settings()
+            .map_or_else(|_| LanguageCode::french(), |s| s.source_lang),
+    };
+    Ok(AudioStatus {
+        cache: state.audio.cache_stats().map_err(CommandError::from)?,
+        piper: state.audio.piper_status(&lang),
+    })
+}
+
+#[tauri::command]
+pub fn clear_audio_cache(state: State<'_, AppState>) -> Result<AudioCacheStats, CommandError> {
+    state.audio.clear_cache().map_err(CommandError::from)?;
+    state.audio.cache_stats().map_err(CommandError::from)
+}
+
+/// Opens strictly allowlisted HTTPS learning resources (`YouGlish` / Google AI Studio) in the user's browser.
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), CommandError> {
+    let allowed =
+        url.starts_with("https://youglish.com/") || url.starts_with("https://aistudio.google.com/");
+    if !allowed {
+        return Err(CommandError::internal(
+            "blocked external URL outside Clair's allowlist",
+        ));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&url)
+            .spawn()
+            .map_err(|err| CommandError::internal(format!("failed to open browser: {err}")))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = url;
+    }
+
+    Ok(())
 }
 
 fn mask_api_key(key: &str) -> String {

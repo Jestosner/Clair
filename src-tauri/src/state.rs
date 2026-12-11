@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use clair_audio::AudioService;
 use clair_core::{Explanation, LanguageCode, Scheduler, SecretStore, SelectionCapturer, Storage};
 use serde::Serialize;
 
@@ -46,6 +47,7 @@ pub struct AppState {
     pub scheduler: Arc<dyn Scheduler>,
     pub capturer: Arc<dyn SelectionCapturer>,
     pub secrets: Arc<dyn SecretStore>,
+    pub audio: Arc<AudioService>,
     popup_pinned: AtomicBool,
     latest_lookup: Mutex<LookupSnapshot>,
 }
@@ -57,12 +59,14 @@ impl AppState {
         scheduler: Arc<dyn Scheduler>,
         capturer: Arc<dyn SelectionCapturer>,
         secrets: Arc<dyn SecretStore>,
+        audio: Arc<AudioService>,
     ) -> Self {
         Self {
             storage,
             scheduler,
             capturer,
             secrets,
+            audio,
             popup_pinned: AtomicBool::new(false),
             latest_lookup: Mutex::new(LookupSnapshot::Idle),
         }

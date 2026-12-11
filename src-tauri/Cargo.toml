@@ -22,6 +22,7 @@ tauri-build.workspace = true
 [dependencies]
 chrono.workspace = true
 clair-ai-gemini.workspace = true
+clair-audio.workspace = true
 clair-core.workspace = true
 clair-platform-win.workspace = true
 clair-storage-sqlite.workspace = true

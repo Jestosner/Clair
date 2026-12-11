@@ -4,6 +4,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ApiKeyStatus,
   AppSettings,
+  AudioCacheStats,
+  AudioClip,
+  AudioStatus,
   CommandError,
   Explanation,
   Flashcard,
@@ -87,6 +90,13 @@ export const clairApi = {
 
   exportCardsJson: () => invoke<string>("export_cards_json"),
   exportCardsAnkiCsv: () => invoke<string>("export_cards_anki_csv"),
+
+  resolvePronunciation: (phrase: string, sourceLang: string) =>
+    invoke<AudioClip | null>("resolve_pronunciation", { phrase, sourceLang }),
+  getAudioStatus: (sourceLang?: string) =>
+    invoke<AudioStatus>("get_audio_status", { sourceLang: sourceLang || null }),
+  clearAudioCache: () => invoke<AudioCacheStats>("clear_audio_cache"),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
 };
 
 /** Helper to trigger a browser file download from an exported text payload. */

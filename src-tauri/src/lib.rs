@@ -11,6 +11,7 @@ mod tray;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use clair_audio::AudioService;
 use clair_core::{FsrsScheduler, Storage};
 use clair_platform_win::{WindowsSecretStore, WindowsSelectionCapturer};
 use clair_storage_sqlite::SqliteStorage;
@@ -21,25 +22,33 @@ use tracing_subscriber::EnvFilter;
 
 use crate::state::AppState;
 
-/// Resolves `%APPDATA%\Clair\clair.db` on Windows (or platform config dir elsewhere).
-fn default_db_path() -> PathBuf {
+/// Resolves `%APPDATA%\Clair` on Windows (or platform config dir elsewhere).
+fn app_data_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("Clair")
-        .join("clair.db")
 }
 
-/// Boots Clair's logging, SQLite database, tray icon, global shortcut, and windows.
+/// Boots Clair's logging, SQLite database, audio cache, tray icon, global shortcut, and windows.
 pub fn run() {
     init_logging();
 
-    let db_path = default_db_path();
+    let data_dir = app_data_dir();
+    let db_path = data_dir.join("clair.db");
     info!(path = %db_path.display(), "opening Clair SQLite database");
 
     let storage = match SqliteStorage::open(&db_path) {
         Ok(s) => Arc::new(s),
         Err(err) => {
             error!(error = %err, "fatal: failed to open Clair database");
+            return;
+        }
+    };
+
+    let audio = match AudioService::new(data_dir.join("audio"), data_dir.join("voices")) {
+        Ok(a) => Arc::new(a),
+        Err(err) => {
+            error!(error = %err, "fatal: failed to initialize audio service");
             return;
         }
     };
@@ -53,6 +62,7 @@ pub fn run() {
         Arc::new(FsrsScheduler::new()),
         Arc::new(WindowsSelectionCapturer::new()),
         Arc::new(WindowsSecretStore::new()),
+        audio,
     );
 
     let start_minimized = std::env::args().any(|arg| arg == "--minimized");
@@ -119,6 +129,10 @@ pub fn run() {
             commands::delete_api_key,
             commands::export_cards_json,
             commands::export_cards_anki_csv,
+            commands::resolve_pronunciation,
+            commands::get_audio_status,
+            commands::clear_audio_cache,
+            commands::open_external_url,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

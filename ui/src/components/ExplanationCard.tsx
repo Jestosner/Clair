@@ -2,6 +2,7 @@ import { BookOpen, Sparkles } from "lucide-react";
 
 import type { Explanation } from "../types/clair";
 import { RegisterBadge, SpeakButton } from "./RegisterBadge";
+import { RealClipsButton } from "./YouGlishPanel";
 
 export function ExplanationCard({
   phrase,
@@ -16,9 +17,9 @@ export function ExplanationCard({
 }) {
   return (
     <div className="space-y-3.5">
-      {/* Phrase header + Register + Audio */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
+      {/* Phrase header + Register + Audio + Real Video Clips */}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2
               className={`font-semibold tracking-tight text-slate-900 dark:text-slate-50 ${
@@ -30,7 +31,10 @@ export function ExplanationCard({
             <RegisterBadge register={explanation.register} />
           </div>
         </div>
-        <SpeakButton text={phrase} lang={sourceLang} compact={compact} />
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <SpeakButton text={phrase} lang={sourceLang} compact={compact} />
+          <RealClipsButton phrase={phrase} lang={sourceLang} compact={compact} />
+        </div>
       </div>
 
       {/* 1. Contextual Meaning */}
@@ -60,8 +64,14 @@ export function ExplanationCard({
                 key={`${idiom.expression}-${idx}`}
                 className="rounded-lg border border-amber-200/70 bg-amber-50/60 px-3 py-2 text-xs dark:border-amber-900/50 dark:bg-amber-950/25"
               >
-                <div className="font-semibold text-slate-900 dark:text-slate-100">
-                  {idiom.expression}
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="font-semibold text-slate-900 dark:text-slate-100">
+                    {idiom.expression}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <SpeakButton text={idiom.expression} lang={sourceLang} compact />
+                    <RealClipsButton phrase={idiom.expression} lang={sourceLang} compact />
+                  </div>
                 </div>
                 <div className="mt-0.5 text-slate-700 dark:text-slate-300">
                   {idiom.meaning}

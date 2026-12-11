@@ -11,6 +11,7 @@ import type {
 } from "../types/clair";
 import { ExplanationCard } from "./ExplanationCard";
 import { RegisterBadge, SpeakButton } from "./RegisterBadge";
+import { RealClipsButton } from "./YouGlishPanel";
 
 export function ReviewTab({
   onGoToSettings,
@@ -159,11 +160,12 @@ export function ReviewTab({
           </div>
 
           <div className="space-y-4 p-6 text-center">
-            <div className="flex items-center justify-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
               <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
                 {currentCard.phrase}
               </h2>
               <SpeakButton text={currentCard.phrase} lang={currentCard.source_lang} compact />
+              <RealClipsButton phrase={currentCard.phrase} lang={currentCard.source_lang} compact />
             </div>
 
             {currentCard.context_sentence && (

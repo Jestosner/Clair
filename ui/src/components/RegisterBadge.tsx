@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Volume2 } from "lucide-react";
+import { Loader2, Volume2 } from "lucide-react";
 
-import { pronunciation } from "../lib/pronunciation";
+import { pronunciation, type PlaybackResult } from "../lib/pronunciation";
 import type { Register } from "../types/clair";
 
 const REGISTER_STYLES: Record<Register, string> = {
@@ -34,37 +34,61 @@ export function SpeakButton({
   lang: string;
   compact?: boolean;
 }) {
-  const [speaking, setSpeaking] = useState(false);
+  const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
+  const [lastPlayback, setLastPlayback] = useState<PlaybackResult | null>(null);
 
   if (!pronunciation.isSupported()) {
     return null;
   }
 
   const handleClick = async () => {
-    if (speaking) {
+    if (state !== "idle") {
       pronunciation.stop();
-      setSpeaking(false);
+      setState("idle");
       return;
     }
-    setSpeaking(true);
+    setState("loading");
     try {
-      await pronunciation.speak(text, lang);
+      const result = await pronunciation.speak(text, lang);
+      if (result) {
+        setLastPlayback(result);
+      }
     } finally {
-      setSpeaking(false);
+      setState("idle");
     }
   };
+
+  const badgeLabel =
+    lastPlayback?.origin === "wikimedia_human"
+      ? "Human"
+      : lastPlayback?.origin === "piper_neural"
+        ? "Neural"
+        : null;
+
+  const tooltip = lastPlayback
+    ? `${lastPlayback.attribution}${lastPlayback.fromCache ? " (cached)" : ""}`
+    : "Listen (native human recording → local neural → system voice)";
 
   return (
     <button
       type="button"
-      onClick={handleClick}
-      title="Listen to pronunciation"
+      onClick={() => void handleClick()}
+      title={tooltip}
       className={`inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white text-slate-600 transition hover:border-indigo-300 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500 dark:hover:text-indigo-300 ${
-        compact ? "p-1" : "px-2 py-1 text-xs font-medium"
-      } ${speaking ? "border-indigo-400 text-indigo-600 dark:text-indigo-300" : ""}`}
+        compact ? "px-1.5 py-1 text-[10px]" : "px-2 py-1 text-xs font-medium"
+      } ${state !== "idle" ? "border-indigo-400 text-indigo-600 dark:text-indigo-300" : ""}`}
     >
-      <Volume2 className={compact ? "h-3.5 w-3.5" : "h-3.5 w-3.5"} />
-      {!compact && <span>{speaking ? "Speaking…" : "Listen"}</span>}
+      {state === "loading" ? (
+        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+      ) : (
+        <Volume2 className="h-3.5 w-3.5" />
+      )}
+      {!compact && <span>{state !== "idle" ? "Playing…" : "Listen"}</span>}
+      {badgeLabel && (
+        <span className="rounded bg-emerald-100 px-1 py-0.2 text-[9px] font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+          {badgeLabel}
+        </span>
+      )}
     </button>
   );
 }
