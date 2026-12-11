@@ -135,8 +135,12 @@ pub fn get_service_status(
 
 /// Opens (or reuses) a dedicated first-party `WebView2` window directly on `YouGlish` so real
 /// `YouTube` native-speaker clips play reliably without iframe CORS/CSP/embed restrictions.
+///
+/// MUST be `async fn` on Windows: Tauri executes sync commands on the main UI thread, where
+/// `WebviewWindowBuilder::build()` deadlocks `WebView2` initialization (freezing the window).
+#[allow(clippy::unused_async)]
 #[tauri::command]
-pub fn open_real_clips(
+pub async fn open_real_clips(
     app: AppHandle,
     phrase: String,
     source_lang: String,
