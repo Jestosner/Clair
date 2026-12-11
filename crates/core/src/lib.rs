@@ -10,9 +10,10 @@ pub mod traits;
 
 pub use error::CoreError;
 pub use flashcard::{
-    AppSettings, CardId, CardState, DEFAULT_GEMINI_MODEL, DEFAULT_HOTKEY, ExportBundle, Flashcard,
-    LookupHistoryEntry, NewFlashcard, RatingPreview, ReviewRating, ReviewRecord, SrsState,
-    StudyStats, UpdateFlashcard,
+    AppSettings, CardId, CardState, DEFAULT_GEMINI_FALLBACK_MODELS, DEFAULT_GEMINI_MODEL,
+    DEFAULT_GROQ_MODEL, DEFAULT_HOTKEY, ExportBundle, Flashcard, LookupHistoryEntry, NewFlashcard,
+    PrimaryAiProvider, RatingPreview, ReviewRating, ReviewRecord, SrsState, StudyStats,
+    UpdateFlashcard,
 };
 pub use models::{
     DEFAULT_MAX_SELECTION_CHARS, ExampleSentence, Explanation, IdiomNote, LanguageCode, Register,

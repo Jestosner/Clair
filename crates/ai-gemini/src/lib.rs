@@ -1,5 +1,7 @@
-//! Google Gemini API implementation of `clair_core::AiProvider`.
+//! AI provider implementations for Clair (`GeminiProvider`, `GroqProvider`, and `FallbackAiProvider`).
 
+pub mod fallback;
+pub mod groq;
 mod prompt;
 mod schema;
 
@@ -11,6 +13,9 @@ use clair_core::{
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+pub use fallback::{FallbackAiProvider, ProviderEntry};
+pub use groq::{DEFAULT_GROQ_BASE_URL, GroqConfig, GroqProvider};
 
 /// Official Google Gemini REST API host.
 pub const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
@@ -164,7 +169,11 @@ impl AiProvider for GeminiProvider {
     }
 }
 
-fn classify_http_error(status: StatusCode, retry_after_secs: Option<u64>, body: &str) -> CoreError {
+pub(crate) fn classify_http_error(
+    status: StatusCode,
+    retry_after_secs: Option<u64>,
+    body: &str,
+) -> CoreError {
     match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => CoreError::AiAuthInvalid,
         StatusCode::TOO_MANY_REQUESTS => CoreError::AiRateLimited { retry_after_secs },
@@ -190,7 +199,7 @@ fn extract_api_error_message(body: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn parse_explanation_json(raw: &str) -> Result<Explanation, CoreError> {
+pub(crate) fn parse_explanation_json(raw: &str) -> Result<Explanation, CoreError> {
     let cleaned = strip_markdown_fence(raw.trim());
     serde_json::from_str(cleaned).map_err(|err| {
         CoreError::AiProvider(format!(
@@ -382,5 +391,103 @@ mod tests {
         let parsed = parse_explanation_json(fenced).expect("fenced JSON should still parse");
         assert_eq!(parsed.meaning, "ok");
         assert_eq!(parsed.register, Register::Neutral);
+    }
+
+    #[tokio::test]
+    async fn falls_back_from_rate_limited_gemini_to_gemini_3_8_and_groq() {
+        use std::sync::Arc;
+
+        let server = MockServer::start().await;
+        let explanation_json = json!({
+            "meaning": "It works / sounds good",
+            "literal_translation": "It walks",
+            "idioms": [{
+                "expression": "ça marche",
+                "literal": "it walks",
+                "meaning": "sounds good / deal"
+            }],
+            "register": "casual",
+            "grammar_notes": ["Super common conversational agreement in French."],
+            "examples": [{
+                "source": "On se voit à 19h ? — Ça marche !",
+                "translation": "See you at 7pm? — Sounds good!"
+            }]
+        })
+        .to_string();
+
+        // 1. Primary gemini-4-hydrogen hits 429 rate limit
+        Mock::given(method("POST"))
+            .and(path("/v1beta/models/gemini-4-hydrogen:generateContent"))
+            .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "30"))
+            .mount(&server)
+            .await;
+
+        // 2. Secondary gemini-3.8-flash hits 503 high traffic
+        Mock::given(method("POST"))
+            .and(path("/v1beta/models/gemini-3.8-flash:generateContent"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+
+        // 3. Groq llama-3.3-70b-versatile catches the failover cleanly!
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(header("authorization", "Bearer gsk_test_key"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{
+                    "message": { "content": explanation_json }
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let p1 = Arc::new(
+            GeminiProvider::new(
+                GeminiConfig::new("gem-key")
+                    .with_model("gemini-4-hydrogen")
+                    .with_base_url(server.uri()),
+            )
+            .expect("p1"),
+        );
+        let p2 = Arc::new(
+            GeminiProvider::new(
+                GeminiConfig::new("gem-key")
+                    .with_model("gemini-3.8-flash")
+                    .with_base_url(server.uri()),
+            )
+            .expect("p2"),
+        );
+        let p3 = Arc::new(
+            GroqProvider::new(
+                GroqConfig::new("gsk_test_key")
+                    .with_model("llama-3.3-70b-versatile")
+                    .with_base_url(server.uri()),
+            )
+            .expect("p3"),
+        );
+
+        let chain = FallbackAiProvider::new(vec![
+            ProviderEntry {
+                label: "gemini-4-hydrogen".to_owned(),
+                provider: p1,
+            },
+            ProviderEntry {
+                label: "gemini-3.8-flash".to_owned(),
+                provider: p2,
+            },
+            ProviderEntry {
+                label: "groq:llama-3.3-70b-versatile".to_owned(),
+                provider: p3,
+            },
+        ]);
+
+        let (explanation, used) = chain
+            .explain_with_source(&sample_request())
+            .await
+            .expect("groq failover should succeed");
+
+        assert_eq!(used, "groq:llama-3.3-70b-versatile");
+        assert_eq!(explanation.meaning, "It works / sounds good");
+        assert_eq!(explanation.register, Register::Casual);
     }
 }

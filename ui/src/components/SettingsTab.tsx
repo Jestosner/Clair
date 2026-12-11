@@ -1,15 +1,23 @@
 import { useEffect, useState } from "react";
-import { Download, KeyRound, Save, ShieldCheck, Trash2, Volume2 } from "lucide-react";
+import { Download, KeyRound, Save, ShieldCheck, Trash2, Volume2, Zap } from "lucide-react";
 
 import { clairApi, downloadTextFile, parseCommandError } from "../lib/api";
-import type { ApiKeyStatus, AppSettings, AudioStatus } from "../types/clair";
+import type {
+  ApiKeyStatus,
+  AppSettings,
+  AudioStatus,
+  PrimaryAiProvider,
+} from "../types/clair";
 import { LANGUAGE_OPTIONS } from "../types/clair";
 
 export function SettingsTab() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [keyStatus, setKeyStatus] = useState<ApiKeyStatus | null>(null);
+  const [groqKeyStatus, setGroqKeyStatus] = useState<ApiKeyStatus | null>(null);
   const [audioStatus, setAudioStatus] = useState<AudioStatus | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState("");
+  const [groqKeyInput, setGroqKeyInput] = useState("");
+  const [fallbackModelsInput, setFallbackModelsInput] = useState("");
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -17,10 +25,13 @@ export function SettingsTab() {
     void Promise.all([
       clairApi.getSettings(),
       clairApi.getApiKeyStatus(),
+      clairApi.getGroqApiKeyStatus(),
       clairApi.getAudioStatus(),
-    ]).then(([s, k, a]) => {
+    ]).then(([s, k, gk, a]) => {
       setSettings(s);
+      setFallbackModelsInput(s.gemini_fallback_models.join(", "));
       setKeyStatus(k);
+      setGroqKeyStatus(gk);
       setAudioStatus(a);
     });
   }, []);
@@ -51,14 +62,49 @@ export function SettingsTab() {
     }
   };
 
+  const handleSaveGroqKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!groqKeyInput.trim()) return;
+    try {
+      const updated = await clairApi.setGroqApiKey(groqKeyInput.trim());
+      setGroqKeyStatus(updated);
+      setGroqKeyInput("");
+      setNotice({
+        kind: "ok",
+        text: "Groq API key stored securely in Windows Credential Manager.",
+      });
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    }
+  };
+
+  const handleDeleteGroqKey = async () => {
+    try {
+      const updated = await clairApi.deleteGroqApiKey();
+      setGroqKeyStatus(updated);
+      setNotice({ kind: "ok", text: "Groq API key removed from Credential Manager." });
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    }
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settings) return;
     setSaving(true);
     try {
-      const saved = await clairApi.updateSettings(settings);
+      const parsedFallbacks = fallbackModelsInput
+        .split(",")
+        .map((m) => m.trim())
+        .filter(Boolean);
+      const nextSettings: AppSettings = {
+        ...settings,
+        gemini_fallback_models: parsedFallbacks,
+      };
+      const saved = await clairApi.updateSettings(nextSettings);
       setSettings(saved);
-      setNotice({ kind: "ok", text: "Settings saved and applied." });
+      setFallbackModelsInput(saved.gemini_fallback_models.join(", "));
+      setNotice({ kind: "ok", text: "Settings saved and failover chain updated." });
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
     } finally {
@@ -169,7 +215,64 @@ export function SettingsTab() {
         </form>
       </section>
 
-      {/* Languages, Hotkey, Model & System Preferences */}
+      {/* Groq API Key (Fast Free-Tier Failover) */}
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <Zap className="h-4 w-4 text-amber-500" />
+            Groq API Key (Fast Free-Tier Failover)
+          </h3>
+          {groqKeyStatus?.configured && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Stored ({groqKeyStatus.maskedPreview})
+            </span>
+          )}
+        </div>
+
+        <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Optional free key from{" "}
+          <button
+            type="button"
+            onClick={() => void clairApi.openExternalUrl("https://console.groq.com/keys")}
+            className="font-mono text-indigo-600 underline hover:text-indigo-500 dark:text-indigo-400"
+          >
+            console.groq.com/keys
+          </button>
+          . When Gemini hits rate limits or high traffic, Clair automatically fails over to Groq
+          (or you can make Groq your primary below).
+        </p>
+
+        <form onSubmit={handleSaveGroqKey} className="flex gap-2">
+          <input
+            type="password"
+            value={groqKeyInput}
+            onChange={(e) => setGroqKeyInput(e.target.value)}
+            placeholder={
+              groqKeyStatus?.configured ? "Paste new Groq key to replace existing…" : "gsk_…"
+            }
+            className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+          />
+          <button
+            type="submit"
+            className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+          >
+            Save Key
+          </button>
+          {groqKeyStatus?.configured && (
+            <button
+              type="button"
+              onClick={() => void handleDeleteGroqKey()}
+              title="Remove stored Groq API key"
+              className="rounded-xl border border-slate-200 px-3 py-2 text-slate-500 hover:border-rose-200 hover:text-rose-600 dark:border-slate-700"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
+        </form>
+      </section>
+
+      {/* Languages, Hotkey, Model Failover & System Preferences */}
       <form
         onSubmit={handleSaveSettings}
         className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
@@ -221,7 +324,26 @@ export function SettingsTab() {
           </label>
 
           <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
-            Gemini Model ID
+            Primary AI Provider
+            <select
+              value={settings.primary_provider}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  primary_provider: e.target.value as PrimaryAiProvider,
+                })
+              }
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="gemini">Gemini first → Groq failover</option>
+              <option value="groq">Groq first → Gemini failover</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+            Primary Gemini Model
             <input
               type="text"
               value={settings.gemini_model}
@@ -229,7 +351,29 @@ export function SettingsTab() {
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
             />
           </label>
+
+          <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+            Groq Model ID
+            <input
+              type="text"
+              value={settings.groq_model}
+              onChange={(e) => setSettings({ ...settings, groq_model: e.target.value })}
+              placeholder="llama-3.3-70b-versatile"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+          </label>
         </div>
+
+        <label className="block space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+          Automatic Gemini Fallback Models (comma-separated, tried on 429 / 503 high traffic)
+          <input
+            type="text"
+            value={fallbackModelsInput}
+            onChange={(e) => setFallbackModelsInput(e.target.value)}
+            placeholder="gemini-3.8-flash, gemini-3.5-flash-lite"
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+          />
+        </label>
 
         <label className="block space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
           Max Highlighted Characters Guardrail

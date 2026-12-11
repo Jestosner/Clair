@@ -25,10 +25,10 @@ pub enum CoreError {
     #[error("record not found: {0}")]
     NotFound(String),
 
-    #[error("Gemini API key is not configured — add your key in Settings")]
+    #[error("no AI API key configured — add a Gemini or Groq key in Settings")]
     AiAuthMissing,
 
-    #[error("Gemini API key was rejected (check your key in Settings)")]
+    #[error("AI API key was rejected (check your Gemini / Groq keys in Settings)")]
     AiAuthInvalid,
 
     #[error("AI provider rate limit reached")]

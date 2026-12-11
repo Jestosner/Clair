@@ -1,10 +1,14 @@
+use std::sync::Arc;
+
 use chrono::Utc;
-use clair_ai_gemini::{GeminiConfig, GeminiProvider};
-use clair_core::{
-    AiProvider, CoreError, ExplainRequest, Explanation, NewLookupRecord, normalize_phrase,
-    validate_selection,
+use clair_ai_gemini::{
+    FallbackAiProvider, GeminiConfig, GeminiProvider, GroqConfig, GroqProvider, ProviderEntry,
 };
-use clair_platform_win::GEMINI_API_KEY_SECRET;
+use clair_core::{
+    AppSettings, CoreError, ExplainRequest, Explanation, NewLookupRecord, PrimaryAiProvider,
+    normalize_phrase, validate_selection,
+};
+use clair_platform_win::{GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET};
 
 use crate::state::{AppState, LookupResult};
 
@@ -58,17 +62,11 @@ pub async fn perform_lookup(
             explanation: cached,
             from_cache: true,
             existing_card_id,
+            provider_used: None,
         });
     }
 
-    let api_key = state
-        .secrets
-        .get_secret(GEMINI_API_KEY_SECRET)?
-        .filter(|k| !k.trim().is_empty())
-        .ok_or(CoreError::AiAuthMissing)?;
-
-    let provider =
-        GeminiProvider::new(GeminiConfig::new(api_key).with_model(settings.gemini_model))?;
+    let chain = build_provider_chain(state, &settings)?;
     let request = ExplainRequest {
         phrase: phrase.clone(),
         source_lang: settings.source_lang.clone(),
@@ -78,7 +76,7 @@ pub async fn perform_lookup(
         previous_explanation: options.previous_explanation,
     };
 
-    let explanation = provider.explain(&request).await?;
+    let (explanation, provider_used) = chain.explain_with_source(&request).await?;
     let now = Utc::now();
 
     // Only overwrite the canonical phrase cache when this isn't a one-off follow-up question.
@@ -103,7 +101,82 @@ pub async fn perform_lookup(
         explanation,
         from_cache: false,
         existing_card_id,
+        provider_used: Some(provider_used),
     })
+}
+
+/// Builds the ordered failover chain from whichever API keys (Gemini and/or Groq) are stored
+/// in Windows Credential Manager, respecting `settings.primary_provider`.
+fn build_provider_chain(
+    state: &AppState,
+    settings: &AppSettings,
+) -> Result<FallbackAiProvider, CoreError> {
+    let gemini_key = state
+        .secrets
+        .get_secret(GEMINI_API_KEY_SECRET)?
+        .map(|k| k.trim().to_owned())
+        .filter(|k| !k.is_empty());
+
+    let groq_key = state
+        .secrets
+        .get_secret(GROQ_API_KEY_SECRET)?
+        .map(|k| k.trim().to_owned())
+        .filter(|k| !k.is_empty());
+
+    let mut gemini_entries = Vec::new();
+    if let Some(key) = gemini_key {
+        let mut models = Vec::new();
+        let primary = settings.gemini_model.trim();
+        if !primary.is_empty() {
+            models.push(primary.to_owned());
+        }
+        for fallback in &settings.gemini_fallback_models {
+            let m = fallback.trim();
+            if !m.is_empty() && !models.iter().any(|existing| existing == m) {
+                models.push(m.to_owned());
+            }
+        }
+        for model in models {
+            let provider = GeminiProvider::new(GeminiConfig::new(key.clone()).with_model(&model))?;
+            gemini_entries.push(ProviderEntry {
+                label: model,
+                provider: Arc::new(provider),
+            });
+        }
+    }
+
+    let mut groq_entries = Vec::new();
+    if let Some(key) = groq_key {
+        let model = settings.groq_model.trim();
+        let model = if model.is_empty() {
+            clair_core::DEFAULT_GROQ_MODEL
+        } else {
+            model
+        };
+        let provider = GroqProvider::new(GroqConfig::new(key).with_model(model))?;
+        groq_entries.push(ProviderEntry {
+            label: format!("groq:{model}"),
+            provider: Arc::new(provider),
+        });
+    }
+
+    let mut ordered = Vec::new();
+    match settings.primary_provider {
+        PrimaryAiProvider::Gemini => {
+            ordered.extend(gemini_entries);
+            ordered.extend(groq_entries);
+        }
+        PrimaryAiProvider::Groq => {
+            ordered.extend(groq_entries);
+            ordered.extend(gemini_entries);
+        }
+    }
+
+    if ordered.is_empty() {
+        return Err(CoreError::AiAuthMissing);
+    }
+
+    Ok(FallbackAiProvider::new(ordered))
 }
 
 /// Axis-aligned rectangle in physical desktop coordinates (pixels).

@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use clair_core::{CapturedSelection, CoreError, SelectionCapturer, validate_selection};
 
-pub use secrets::{CREDENTIAL_SERVICE, GEMINI_API_KEY_SECRET, WindowsSecretStore};
+pub use secrets::{
+    CREDENTIAL_SERVICE, GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET, WindowsSecretStore,
+};
 
 use crate::clipboard::{ClipboardGuard, SystemClipboard};
 

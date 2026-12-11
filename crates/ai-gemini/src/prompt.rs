@@ -20,7 +20,12 @@ pub fn build_system_instruction(source_lang: &LanguageCode, target_lang: &Langua
          4. Classify `register` strictly as one of: \"formal\", \"neutral\", \"casual\", or \"slang\".\n\
          5. Keep `grammar_notes` concise (1-3 practical bullets covering tense, pronouns, gender, or tone).\n\
          6. Provide 1-2 short, natural `examples` in {source_name} with {target_name} translations.\n\
-         7. Return ONLY valid JSON matching the required schema."
+         7. Return ONLY valid JSON with this exact shape:\n\
+            {{\"meaning\": string, \"literal_translation\": string|null, \
+              \"idioms\": [{{\"expression\": string, \"literal\": string, \"meaning\": string}}], \
+              \"register\": \"formal\"|\"neutral\"|\"casual\"|\"slang\", \
+              \"grammar_notes\": [string], \
+              \"examples\": [{{\"source\": string, \"translation\": string}}]}}"
     )
 }
 

@@ -6,7 +6,7 @@ use clair_core::{
     AppSettings, CardId, Explanation, Flashcard, LanguageCode, LookupHistoryEntry, NewFlashcard,
     RatingPreview, ReviewRating, StudyStats, UpdateFlashcard,
 };
-use clair_platform_win::GEMINI_API_KEY_SECRET;
+use clair_platform_win::{GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET};
 use clair_storage_sqlite::export::{export_anki_csv, export_json};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
@@ -409,6 +409,54 @@ pub fn delete_api_key(state: State<'_, AppState>) -> Result<ApiKeyStatus, Comman
 }
 
 #[tauri::command]
+pub fn get_groq_api_key_status(state: State<'_, AppState>) -> Result<ApiKeyStatus, CommandError> {
+    let secret = state
+        .secrets
+        .get_secret(GROQ_API_KEY_SECRET)
+        .map_err(CommandError::from)?;
+
+    let masked = secret.as_deref().map(mask_api_key);
+    Ok(ApiKeyStatus {
+        configured: masked.is_some(),
+        masked_preview: masked,
+    })
+}
+
+#[tauri::command]
+pub fn set_groq_api_key(
+    state: State<'_, AppState>,
+    api_key: String,
+) -> Result<ApiKeyStatus, CommandError> {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        return Err(CommandError::from(clair_core::CoreError::AiAuthMissing));
+    }
+
+    state
+        .secrets
+        .set_secret(GROQ_API_KEY_SECRET, trimmed)
+        .map_err(CommandError::from)?;
+
+    Ok(ApiKeyStatus {
+        configured: true,
+        masked_preview: Some(mask_api_key(trimmed)),
+    })
+}
+
+#[tauri::command]
+pub fn delete_groq_api_key(state: State<'_, AppState>) -> Result<ApiKeyStatus, CommandError> {
+    state
+        .secrets
+        .delete_secret(GROQ_API_KEY_SECRET)
+        .map_err(CommandError::from)?;
+
+    Ok(ApiKeyStatus {
+        configured: false,
+        masked_preview: None,
+    })
+}
+
+#[tauri::command]
 pub fn export_cards_json(state: State<'_, AppState>) -> Result<String, CommandError> {
     export_json(state.storage.as_ref(), Utc::now()).map_err(CommandError::from)
 }
@@ -467,11 +515,12 @@ pub fn clear_audio_cache(state: State<'_, AppState>) -> Result<AudioCacheStats, 
     state.audio.cache_stats().map_err(CommandError::from)
 }
 
-/// Opens strictly allowlisted HTTPS learning resources (`YouGlish` / Google AI Studio) in the user's browser.
+/// Opens strictly allowlisted HTTPS learning resources (`YouGlish`, Google AI Studio, or Groq) in the user's browser.
 #[tauri::command]
 pub fn open_external_url(url: String) -> Result<(), CommandError> {
-    let allowed =
-        url.starts_with("https://youglish.com/") || url.starts_with("https://aistudio.google.com/");
+    let allowed = url.starts_with("https://youglish.com/")
+        || url.starts_with("https://aistudio.google.com/")
+        || url.starts_with("https://console.groq.com/");
     if !allowed {
         return Err(CommandError::internal(
             "blocked external URL outside Clair's allowlist",

@@ -19,6 +19,8 @@ pub struct LookupResult {
     pub explanation: Explanation,
     pub from_cache: bool,
     pub existing_card_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_used: Option<String>,
 }
 
 /// Latest popup state snapshot stored in [`AppState`] so the popup `WebView` can hydrate

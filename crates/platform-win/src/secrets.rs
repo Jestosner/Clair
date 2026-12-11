@@ -7,6 +7,9 @@ pub const CREDENTIAL_SERVICE: &str = "dev.clair.desktop";
 /// Canonical key name for the user's Google Gemini API key.
 pub const GEMINI_API_KEY_SECRET: &str = "gemini_api_key";
 
+/// Canonical key name for the user's Groq API key.
+pub const GROQ_API_KEY_SECRET: &str = "groq_api_key";
+
 /// Windows Credential Manager implementation of [`SecretStore`].
 ///
 /// Secrets are encrypted by Windows DPAPI under the current user's login profile

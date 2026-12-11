@@ -15,6 +15,21 @@ pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+T";
 /// Default Google Gemini model ID (fast workhorse tier, configurable in Settings).
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-4-hydrogen";
 
+/// Default automatic Gemini fallback models tried if the primary model hits `429` or `503`.
+pub const DEFAULT_GEMINI_FALLBACK_MODELS: &[&str] = &["gemini-3.8-flash", "gemini-3.5-flash-lite"];
+
+/// Default Groq model ID (fast LPU inference with generous free tier).
+pub const DEFAULT_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
+
+/// Which AI provider Clair tries first before falling back across the configured chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PrimaryAiProvider {
+    #[default]
+    Gemini,
+    Groq,
+}
+
 /// Strongly typed unique identifier for a saved flashcard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -278,13 +293,19 @@ pub struct StudyStats {
     pub mastered_cards: u64,
 }
 
-/// User-configurable application settings (persisted in SQLite; API key lives in Credential Manager).
+/// User-configurable application settings (persisted in SQLite; API keys live in Credential Manager).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub source_lang: LanguageCode,
     pub target_lang: LanguageCode,
     pub hotkey: String,
+    #[serde(default)]
+    pub primary_provider: PrimaryAiProvider,
     pub gemini_model: String,
+    #[serde(default = "default_gemini_fallback_models")]
+    pub gemini_fallback_models: Vec<String>,
+    #[serde(default = "default_groq_model")]
+    pub groq_model: String,
     pub max_selection_chars: usize,
     pub launch_at_startup: bool,
     #[serde(default)]
@@ -293,13 +314,27 @@ pub struct AppSettings {
     pub daily_reminder_hour: u8,
 }
 
+fn default_gemini_fallback_models() -> Vec<String> {
+    DEFAULT_GEMINI_FALLBACK_MODELS
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect()
+}
+
+fn default_groq_model() -> String {
+    DEFAULT_GROQ_MODEL.to_owned()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             source_lang: LanguageCode::french(),
             target_lang: LanguageCode::english(),
             hotkey: DEFAULT_HOTKEY.to_owned(),
+            primary_provider: PrimaryAiProvider::Gemini,
             gemini_model: DEFAULT_GEMINI_MODEL.to_owned(),
+            gemini_fallback_models: default_gemini_fallback_models(),
+            groq_model: default_groq_model(),
             max_selection_chars: DEFAULT_MAX_SELECTION_CHARS,
             launch_at_startup: false,
             start_minimized: false,

@@ -102,11 +102,16 @@ export interface LookupHistoryEntry {
   created_at: string;
 }
 
+export type PrimaryAiProvider = "gemini" | "groq";
+
 export interface AppSettings {
   source_lang: string;
   target_lang: string;
   hotkey: string;
+  primary_provider: PrimaryAiProvider;
   gemini_model: string;
+  gemini_fallback_models: string[];
+  groq_model: string;
   max_selection_chars: number;
   launch_at_startup: boolean;
   start_minimized: boolean;
@@ -170,6 +175,7 @@ export interface LookupResult {
   explanation: Explanation;
   fromCache: boolean;
   existingCardId: string | null;
+  providerUsed?: string | null;
 }
 
 export type LookupSnapshot =

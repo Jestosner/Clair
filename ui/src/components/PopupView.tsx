@@ -158,6 +158,14 @@ export function PopupView() {
               Cached
             </span>
           )}
+          {!activeResult?.fromCache && activeResult?.providerUsed && (
+            <span
+              title={`Answered by ${activeResult.providerUsed}`}
+              className="max-w-[130px] truncate rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[9px] font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300"
+            >
+              {activeResult.providerUsed}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1">

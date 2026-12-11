@@ -92,6 +92,9 @@ export const clairApi = {
   getApiKeyStatus: () => invoke<ApiKeyStatus>("get_api_key_status"),
   setApiKey: (apiKey: string) => invoke<ApiKeyStatus>("set_api_key", { apiKey }),
   deleteApiKey: () => invoke<ApiKeyStatus>("delete_api_key"),
+  getGroqApiKeyStatus: () => invoke<ApiKeyStatus>("get_groq_api_key_status"),
+  setGroqApiKey: (apiKey: string) => invoke<ApiKeyStatus>("set_groq_api_key", { apiKey }),
+  deleteGroqApiKey: () => invoke<ApiKeyStatus>("delete_groq_api_key"),
 
   exportCardsJson: () => invoke<string>("export_cards_json"),
   exportCardsAnkiCsv: () => invoke<string>("export_cards_anki_csv"),
