@@ -227,7 +227,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
             className={`inline-flex items-center justify-center rounded-[8px] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors disabled:opacity-50 ${
               dirty
                 ? "bg-[var(--clair-bg-brand-solid)] text-[var(--clair-text-on-brand)] hover:bg-[var(--clair-bg-brand-hover)]"
-                : "text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
+                : "border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
             }`}
           >
             {saving ? "Saving…" : "Save preferences"}
@@ -481,7 +481,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
           </form>
         </div>
 
-        {/* Fallback chain configuration (compact) */}
+        {/* Fallback chain configuration & failover status (compact) */}
         {!isGroq && (
           <label className="flex items-center justify-between gap-[10px] pt-[2px]">
             <span className="shrink-0 text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
@@ -498,6 +498,13 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
               className="h-[28px] max-w-[420px] flex-1 rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-canvas)] px-[10px] font-mono text-[11px] text-[var(--clair-text-secondary)] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
             />
           </label>
+        )}
+
+        {keyStatus?.configured && groqKeyStatus?.configured && (
+          <p className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-emerald)]">
+            Automatic failover active:{" "}
+            {isGroq ? "Groq → Google Gemini" : "Google Gemini → Groq"}
+          </p>
         )}
       </section>
 

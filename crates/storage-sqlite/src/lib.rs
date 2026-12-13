@@ -330,6 +330,10 @@ impl Storage for SqliteStorage {
             return Err(CoreError::DuplicateCard { existing_id });
         }
 
+        let context_sentence = clean_opt(update.context_sentence.as_deref());
+        let literal_translation = clean_opt(update.literal_translation.as_deref());
+        let notes = clean_opt(update.notes.as_deref());
+
         conn.execute(
             "UPDATE flashcards
              SET phrase = ?1,
@@ -346,11 +350,11 @@ impl Storage for SqliteStorage {
             params![
                 trimmed_phrase,
                 &normalized,
-                &update.context_sentence,
+                context_sentence,
                 update.meaning.trim(),
-                &update.literal_translation,
+                literal_translation,
                 &register,
-                &update.notes,
+                notes,
                 example_source,
                 example_translation,
                 now.to_rfc3339(),
@@ -389,16 +393,17 @@ impl Storage for SqliteStorage {
         let search_pattern = search_query
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| format!("%{}%", s.to_lowercase()));
+            .map(|s| format!("%{}%", escape_like_pattern(&s.to_lowercase())));
 
         let mut stmt = conn
             .prepare(&format!(
                 "SELECT {FLASHCARD_COLUMNS} FROM flashcards
                  WHERE (?1 IS NULL OR source_lang = ?1)
                    AND (?2 IS NULL
-                        OR lower(phrase) LIKE ?2
-                        OR lower(meaning) LIKE ?2
-                        OR lower(COALESCE(notes, '')) LIKE ?2)
+                        OR normalized_phrase LIKE ?2 ESCAPE '\\'
+                        OR lower(phrase) LIKE ?2 ESCAPE '\\'
+                        OR lower(meaning) LIKE ?2 ESCAPE '\\'
+                        OR lower(COALESCE(notes, '')) LIKE ?2 ESCAPE '\\')
                  ORDER BY created_at DESC"
             ))
             .map_err(map_db_err)?;
@@ -725,6 +730,21 @@ fn deserialize_register(raw: &str) -> Result<Register, CoreError> {
         .map_err(|err| CoreError::Storage(format!("unknown register '{raw}': {err}")))
 }
 
+fn clean_opt(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn escape_like_pattern(input: &str) -> String {
+    let mut escaped = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
 #[allow(clippy::needless_pass_by_value)]
 fn map_db_err(err: rusqlite::Error) -> CoreError {
     CoreError::Storage(err.to_string())
@@ -899,5 +919,53 @@ mod tests {
         // Commas and quotes must be RFC-4180 escaped!
         assert!(csv.contains("\"Ça marche, \"\"ouais\"\"\""));
         assert!(csv.contains("lang::fr register::casual"));
+    }
+
+    #[test]
+    fn search_escapes_wildcards_matches_french_accents_and_update_trims_optionals() {
+        let storage = SqliteStorage::open_in_memory().expect("in-memory DB");
+        let now = Utc::now();
+
+        let card = Flashcard::from_draft(
+            sample_draft("À l'école, ça va", LanguageCode::french()),
+            now,
+        )
+        .expect("draft");
+        storage.insert_card(&card).expect("insert");
+
+        // Unicode uppercase French accent search matches normalized_phrase cleanly.
+        let accented = storage
+            .list_cards(None, Some("ÉCOLE"))
+            .expect("accented search");
+        assert_eq!(accented.len(), 1);
+        assert_eq!(accented[0].id, card.id);
+
+        // Literal LIKE wildcards (`%`, `_`) must NOT match unrelated cards.
+        let wildcard = storage
+            .list_cards(None, Some("100%"))
+            .expect("wildcard search");
+        assert_eq!(wildcard.len(), 0);
+
+        // update_card normalizes whitespace-only optional fields to None.
+        let updated = storage
+            .update_card(
+                &UpdateFlashcard {
+                    id: card.id,
+                    phrase: "  À l'école  ".to_owned(),
+                    context_sentence: Some("   ".to_owned()),
+                    meaning: "  At school  ".to_owned(),
+                    literal_translation: Some("   ".to_owned()),
+                    register: Register::Neutral,
+                    notes: Some(String::new()),
+                    example: None,
+                },
+                now,
+            )
+            .expect("update");
+        assert_eq!(updated.phrase, "À l'école");
+        assert_eq!(updated.meaning, "At school");
+        assert_eq!(updated.context_sentence, None);
+        assert_eq!(updated.literal_translation, None);
+        assert_eq!(updated.notes, None);
     }
 }

@@ -39,6 +39,7 @@ export function PopupView() {
 
   // Save Drawer state (Figma Popup Flow / 06)
   const [saveOpen, setSaveOpen] = useState(false);
+  const [pinnedBeforeSave, setPinnedBeforeSave] = useState(false);
   const [draft, setDraft] = useState<NewFlashcard | null>(null);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [saveError, setSaveError] = useState<CommandError | null>(null);
@@ -83,6 +84,10 @@ export function PopupView() {
       if (event.key === "Escape") {
         if (saveOpen) {
           setSaveOpen(false);
+          if (!pinnedBeforeSave) {
+            setPinned(false);
+            void clairApi.setPopupPinned(false).catch(() => {});
+          }
         } else {
           void clairApi.hidePopup();
         }
@@ -90,7 +95,7 @@ export function PopupView() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [saveOpen]);
+  }, [saveOpen, pinnedBeforeSave]);
 
   const togglePin = async () => {
     const next = !pinned;
@@ -140,6 +145,14 @@ export function PopupView() {
     }
   };
 
+  const closeSaveDrawer = () => {
+    setSaveOpen(false);
+    if (!pinnedBeforeSave) {
+      setPinned(false);
+      void clairApi.setPopupPinned(false).catch(() => {});
+    }
+  };
+
   const openSaveDrawer = (result: LookupResult) => {
     const primaryExample = result.explanation.examples[0] ?? null;
     const notesText = result.explanation.grammar_notes.join("\n• ");
@@ -156,6 +169,11 @@ export function PopupView() {
     });
     setSaveError(null);
     setSaveStatus("idle");
+    setPinnedBeforeSave(pinned);
+    if (!pinned) {
+      setPinned(true);
+      void clairApi.setPopupPinned(true).catch(() => {});
+    }
     setSaveOpen(true);
   };
 
@@ -172,7 +190,7 @@ export function PopupView() {
         context_sentence: draft.context_sentence?.trim() || null,
       });
       setSaveStatus("saved");
-      setSaveOpen(false);
+      closeSaveDrawer();
       if (snapshot.status === "ready") {
         setSnapshot({
           status: "ready",
@@ -422,7 +440,7 @@ export function PopupView() {
               </h2>
               <button
                 type="button"
-                onClick={() => setSaveOpen(false)}
+                onClick={closeSaveDrawer}
                 className="text-[11px] font-semibold leading-[14px] tracking-[0.2px] text-[var(--clair-text-muted)] transition-colors hover:text-[var(--clair-text-primary)]"
               >
                 Cancel

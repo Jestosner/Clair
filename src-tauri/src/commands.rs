@@ -410,11 +410,17 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, CommandEr
 pub fn update_settings(
     app: AppHandle,
     state: State<'_, AppState>,
-    settings: AppSettings,
+    mut settings: AppSettings,
 ) -> Result<AppSettings, CommandError> {
-    let previous = state.storage.load_settings().map_err(CommandError::from)?;
+    let trimmed_hotkey = settings.hotkey.trim().to_owned();
+    settings.hotkey = trimmed_hotkey;
+    settings.max_selection_chars = settings.max_selection_chars.clamp(100, 10_000);
+    settings.daily_reminder_hour = settings.daily_reminder_hour.min(23);
 
-    if settings.hotkey != previous.hotkey {
+    let previous = state.storage.load_settings().map_err(CommandError::from)?;
+    let hotkey_changed = settings.hotkey != previous.hotkey;
+
+    if hotkey_changed {
         register_hotkey(&app, &settings.hotkey, Some(&previous.hotkey))
             .map_err(CommandError::from)?;
     }
@@ -427,6 +433,9 @@ pub fn update_settings(
             autolaunch.disable()
         };
         if let Err(err) = res {
+            if hotkey_changed {
+                let _ = register_hotkey(&app, &previous.hotkey, None);
+            }
             return Err(CommandError::internal(format!(
                 "failed to update Windows startup entry: {err}"
             )));

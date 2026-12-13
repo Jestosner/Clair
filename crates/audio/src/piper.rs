@@ -75,7 +75,8 @@ impl LocalPiperTts {
             .arg(&out_file)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
 
         if let Some(bin_dir) = binary.parent() {
             cmd.current_dir(bin_dir);
@@ -100,10 +101,19 @@ impl LocalPiperTts {
             let _ = stdin.shutdown().await;
         }
 
-        let output = timeout(Duration::from_secs(10), child.wait_with_output())
-            .await
-            .map_err(|_| CoreError::Platform("local Piper TTS timed out".to_owned()))?
-            .map_err(|err| CoreError::Platform(format!("Piper process wait failed: {err}")))?;
+        let output = match timeout(Duration::from_secs(10), child.wait_with_output()).await {
+            Ok(Ok(out)) => out,
+            Ok(Err(err)) => {
+                let _ = fs::remove_file(&out_file);
+                return Err(CoreError::Platform(format!(
+                    "Piper process wait failed: {err}"
+                )));
+            }
+            Err(_) => {
+                let _ = fs::remove_file(&out_file);
+                return Err(CoreError::Platform("local Piper TTS timed out".to_owned()));
+            }
+        };
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
