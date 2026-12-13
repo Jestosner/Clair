@@ -8,7 +8,7 @@
     .\scripts\install-voice.ps1 -Lang es   # Installs Spanish (es_ES-davefx-medium)
 #>
 param(
-    [ValidateSet("fr", "en", "es", "de", "it")]
+    [ValidateSet("fr", "ar", "en", "es", "de", "it")]
     [string]$Lang = "fr"
 )
 
@@ -33,6 +33,10 @@ $VoiceMap = @{
     "fr" = @{
         Name = "fr_FR-siwis-medium"
         Path = "fr/fr_FR/siwis/medium/fr_FR-siwis-medium"
+    }
+    "ar" = @{
+        Name = "ar_JO-kareem-medium"
+        Path = "ar/ar_JO/kareem/medium/ar_JO-kareem-medium"
     }
     "en" = @{
         Name = "en_US-amy-medium"

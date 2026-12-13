@@ -19,6 +19,7 @@ import type {
   ServiceStatus,
   StudyStats,
   UpdateFlashcard,
+  VoiceInstallProgress,
 } from "../types/clair";
 
 export type CompanionTab = "review" | "deck" | "history" | "settings";
@@ -27,6 +28,7 @@ export const EVENT_LOOKUP_UPDATED = "clair://lookup-updated";
 export const EVENT_NAVIGATE_TAB = "clair://navigate-tab";
 export const EVENT_CARDS_CHANGED = "clair://cards-changed";
 export const EVENT_THEME_CHANGED = "clair://theme-changed";
+export const EVENT_VOICE_INSTALL_PROGRESS = "clair://voice-install-progress";
 
 export function parseCommandError(err: unknown): CommandError {
   if (typeof err === "object" && err !== null && "message" in err && "code" in err) {
@@ -52,6 +54,13 @@ export const clairApi = {
 
   onThemeChanged: (handler: (theme: "light" | "dark") => void): Promise<UnlistenFn> =>
     listen<"light" | "dark">(EVENT_THEME_CHANGED, (event) => handler(event.payload)),
+
+  onVoiceInstallProgress: (
+    handler: (progress: VoiceInstallProgress) => void,
+  ): Promise<UnlistenFn> =>
+    listen<VoiceInstallProgress>(EVENT_VOICE_INSTALL_PROGRESS, (event) =>
+      handler(event.payload),
+    ),
 
   explainText: (input: {
     phrase: string;
@@ -116,6 +125,7 @@ export const clairApi = {
   getGroqApiKeyStatus: () => invoke<ApiKeyStatus>("get_groq_api_key_status"),
   setGroqApiKey: (apiKey: string) => invoke<ApiKeyStatus>("set_groq_api_key", { apiKey }),
   deleteGroqApiKey: () => invoke<ApiKeyStatus>("delete_groq_api_key"),
+  listGroqModels: () => invoke<string[]>("list_groq_models"),
 
   exportCardsJson: () => invoke<string>("export_cards_json"),
   exportCardsAnkiCsv: () => invoke<string>("export_cards_anki_csv"),
@@ -125,6 +135,8 @@ export const clairApi = {
   getAudioStatus: (sourceLang?: string) =>
     invoke<AudioStatus>("get_audio_status", { sourceLang: sourceLang || null }),
   clearAudioCache: () => invoke<AudioCacheStats>("clear_audio_cache"),
+  installVoiceModel: (lang: string) => invoke<AudioStatus>("install_voice_model", { lang }),
+  removeVoiceModel: (lang: string) => invoke<AudioStatus>("remove_voice_model", { lang }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
 };
 

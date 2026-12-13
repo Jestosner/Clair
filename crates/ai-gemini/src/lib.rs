@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use fallback::{FallbackAiProvider, ProviderEntry};
-pub use groq::{DEFAULT_GROQ_BASE_URL, GroqConfig, GroqProvider};
+pub use groq::{DEFAULT_GROQ_BASE_URL, GroqConfig, GroqProvider, list_groq_chat_models};
 
 /// Official Google Gemini REST API host.
 pub const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
@@ -200,12 +200,38 @@ fn extract_api_error_message(body: &str) -> Option<String> {
 }
 
 pub(crate) fn parse_explanation_json(raw: &str) -> Result<Explanation, CoreError> {
-    let cleaned = strip_markdown_fence(raw.trim());
+    let without_think = strip_think_block(raw.trim());
+    let cleaned = strip_markdown_fence(without_think.trim());
+    if let Ok(parsed) = serde_json::from_str::<Explanation>(cleaned) {
+        return Ok(parsed);
+    }
+
+    if let Some(sliced) = extract_outer_json_object(cleaned)
+        && let Ok(parsed) = serde_json::from_str::<Explanation>(sliced)
+    {
+        return Ok(parsed);
+    }
+
     serde_json::from_str(cleaned).map_err(|err| {
         CoreError::AiProvider(format!(
-            "Gemini returned invalid explanation JSON ({err}); try refreshing"
+            "AI provider returned invalid explanation JSON ({err}); try refreshing"
         ))
     })
+}
+
+fn strip_think_block(text: &str) -> &str {
+    if let Some(after_open) = text.strip_prefix("<think>")
+        && let Some(end_idx) = after_open.find("</think>")
+    {
+        return after_open[end_idx + "</think>".len()..].trim();
+    }
+    text
+}
+
+fn extract_outer_json_object(text: &str) -> Option<&str> {
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    (end > start).then_some(&text[start..=end])
 }
 
 fn strip_markdown_fence(text: &str) -> &str {
@@ -391,6 +417,100 @@ mod tests {
         let parsed = parse_explanation_json(fenced).expect("fenced JSON should still parse");
         assert_eq!(parsed.meaning, "ok");
         assert_eq!(parsed.register, Register::Neutral);
+
+        let with_think = "<think>Analyzing the idiom...</think>\n```json\n{\"detected_language\":\"fr\",\"meaning\":\"deal\",\"literal_translation\":null,\"idioms\":[],\"register\":\"casual\",\"grammar_notes\":[],\"examples\":[]}\n```";
+        let parsed_think =
+            parse_explanation_json(with_think).expect("think-prefixed JSON should parse");
+        assert_eq!(parsed_think.meaning, "deal");
+        assert_eq!(parsed_think.register, Register::Casual);
+    }
+
+    #[tokio::test]
+    async fn groq_qwen_sends_reasoning_none_and_retries_json_mode_400() {
+        let server = MockServer::start().await;
+        let explanation_json = json!({
+            "detected_language": "fr",
+            "meaning": "He stood me up",
+            "literal_translation": "He put down a rabbit on me",
+            "idioms": [],
+            "register": "casual",
+            "grammar_notes": [],
+            "examples": []
+        })
+        .to_string();
+
+        // First call with json_object returns 400 json_validate_failed -> retry without response_format succeeds.
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(body_string_contains("\"model\":\"qwen/qwen3.8-27b\""))
+            .and(body_string_contains("\"reasoning_effort\":\"none\""))
+            .and(body_string_contains("\"json_object\""))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "error": {
+                    "message": "Failed to generate JSON",
+                    "code": "json_validate_failed"
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(body_string_contains("\"model\":\"qwen/qwen3.8-27b\""))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{
+                    "message": { "content": format!("Here is the JSON:\n{explanation_json}") }
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let provider = GroqProvider::new(
+            GroqConfig::new("gsk_test_key")
+                .with_model("qwen3.8-27b")
+                .with_base_url(server.uri()),
+        )
+        .expect("groq provider");
+
+        let explanation = provider
+            .explain(&sample_request())
+            .await
+            .expect("retry should succeed");
+        assert_eq!(explanation.meaning, "He stood me up");
+    }
+
+    #[tokio::test]
+    async fn lists_active_groq_chat_models_with_qwen_first() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .and(header("authorization", "Bearer gsk_list_key"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [
+                    { "id": "whisper-large-v3", "active": true },
+                    { "id": "meta-llama/llama-prompt-guard-2-22m", "active": true },
+                    { "id": "openai/gpt-oss-20b", "active": true },
+                    { "id": "qwen/qwen3.8-27b", "active": true },
+                    { "id": "openai/gpt-oss-120b", "active": true },
+                    { "id": "retired-model", "active": false }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let models = list_groq_chat_models("gsk_list_key", &server.uri())
+            .await
+            .expect("models list");
+        assert_eq!(
+            models,
+            vec![
+                "qwen/qwen3.8-27b",
+                "openai/gpt-oss-120b",
+                "openai/gpt-oss-20b"
+            ]
+        );
     }
 
     #[tokio::test]
@@ -429,7 +549,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        // 3. Groq llama-3.3-70b-versatile catches the failover cleanly!
+        // 3. Groq qwen/qwen3.8-27b catches the failover cleanly!
         Mock::given(method("POST"))
             .and(path("/v1/chat/completions"))
             .and(header("authorization", "Bearer gsk_test_key"))
@@ -460,7 +580,7 @@ mod tests {
         let p3 = Arc::new(
             GroqProvider::new(
                 GroqConfig::new("gsk_test_key")
-                    .with_model("llama-3.3-70b-versatile")
+                    .with_model("qwen/qwen3.8-27b")
                     .with_base_url(server.uri()),
             )
             .expect("p3"),
@@ -476,7 +596,7 @@ mod tests {
                 provider: p2,
             },
             ProviderEntry {
-                label: "groq:llama-3.3-70b-versatile".to_owned(),
+                label: "groq:qwen/qwen3.8-27b".to_owned(),
                 provider: p3,
             },
         ]);
@@ -486,7 +606,7 @@ mod tests {
             .await
             .expect("groq failover should succeed");
 
-        assert_eq!(used, "groq:llama-3.3-70b-versatile");
+        assert_eq!(used, "groq:qwen/qwen3.8-27b");
         assert_eq!(explanation.meaning, "It works / sounds good");
         assert_eq!(explanation.register, Register::Casual);
     }

@@ -4,6 +4,7 @@
 //! 3. Optional offline neural TTS via locally installed Piper ONNX voice models.
 
 pub mod cache;
+pub mod installer;
 pub mod piper;
 pub mod wikimedia;
 
@@ -16,6 +17,10 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 pub use cache::{AudioCacheStats, AudioDiskCache, CachedAudioMeta};
+pub use installer::{
+    VoiceCatalogEntry, VoiceInstallProgress, install_voice_with_progress, remove_voice_model,
+    voice_catalog_with_status,
+};
 pub use piper::{LocalPiperTts, PiperStatus};
 pub use wikimedia::{
     DEFAULT_WIKIMEDIA_BASE_URL, WikimediaHumanAudio, clean_for_dictionary_lookup,
@@ -149,6 +154,19 @@ impl AudioService {
     #[must_use]
     pub fn piper_status(&self, source_lang: &LanguageCode) -> PiperStatus {
         self.piper.status(source_lang)
+    }
+
+    /// Downloads and installs the Piper engine (if missing) + requested offline neural voice.
+    pub async fn install_voice<F>(&self, lang: &str, on_progress: F) -> Result<String, CoreError>
+    where
+        F: FnMut(VoiceInstallProgress),
+    {
+        install_voice_with_progress(self.piper.voices_dir(), lang, on_progress).await
+    }
+
+    /// Removes an installed offline neural voice model (`.onnx` + `.onnx.json`).
+    pub fn remove_voice(&self, lang: &str) -> Result<(), CoreError> {
+        remove_voice_model(self.piper.voices_dir(), lang)
     }
 }
 

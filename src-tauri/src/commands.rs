@@ -1,10 +1,11 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use chrono::Utc;
+use clair_ai_gemini::{DEFAULT_GROQ_BASE_URL, list_groq_chat_models};
 use clair_audio::{AudioCacheStats, AudioClip, PiperStatus};
 use clair_core::{
     AppSettings, CardId, Explanation, Flashcard, LanguageCode, LookupHistoryEntry, NewFlashcard,
-    RatingPreview, ReviewRating, StudyStats, UpdateFlashcard,
+    RatingPreview, ReviewRating, StudyStats, UpdateFlashcard, normalize_groq_model,
 };
 use clair_platform_win::{GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET};
 use clair_storage_sqlite::export::{export_anki_csv, export_json};
@@ -145,6 +146,7 @@ pub fn is_companion_maximized(app: AppHandle) -> bool {
 pub const EVENT_NAVIGATE_TAB: &str = "clair://navigate-tab";
 pub const EVENT_CARDS_CHANGED: &str = "clair://cards-changed";
 pub const EVENT_THEME_CHANGED: &str = "clair://theme-changed";
+pub const EVENT_VOICE_INSTALL_PROGRESS: &str = "clair://voice-install-progress";
 
 #[tauri::command]
 pub fn open_companion_window(app: AppHandle) {
@@ -580,6 +582,7 @@ pub fn update_settings(
 ) -> Result<AppSettings, CommandError> {
     let trimmed_hotkey = settings.hotkey.trim().to_owned();
     settings.hotkey = trimmed_hotkey;
+    settings.groq_model = normalize_groq_model(&settings.groq_model);
     settings.max_selection_chars = settings.max_selection_chars.clamp(100, 10_000);
     settings.daily_reminder_hour = settings.daily_reminder_hour.min(23);
 
@@ -711,6 +714,22 @@ pub fn delete_groq_api_key(state: State<'_, AppState>) -> Result<ApiKeyStatus, C
     })
 }
 
+/// Lists active Groq chat models available for the user's stored Groq API key.
+#[tauri::command]
+pub async fn list_groq_models(state: State<'_, AppState>) -> Result<Vec<String>, CommandError> {
+    let key = state
+        .secrets
+        .get_secret(GROQ_API_KEY_SECRET)
+        .map_err(CommandError::from)?
+        .map(|k| k.trim().to_owned())
+        .filter(|k| !k.is_empty())
+        .ok_or_else(|| CommandError::from(clair_core::CoreError::AiAuthMissing))?;
+
+    list_groq_chat_models(&key, DEFAULT_GROQ_BASE_URL)
+        .await
+        .map_err(CommandError::from)
+}
+
 #[tauri::command]
 pub fn export_cards_json(state: State<'_, AppState>) -> Result<String, CommandError> {
     export_json(state.storage.as_ref(), Utc::now()).map_err(CommandError::from)
@@ -765,6 +784,57 @@ pub fn get_audio_status(
 pub fn clear_audio_cache(state: State<'_, AppState>) -> Result<AudioCacheStats, CommandError> {
     state.audio.clear_cache().map_err(CommandError::from)?;
     state.audio.cache_stats().map_err(CommandError::from)
+}
+
+/// Downloads and installs the offline Piper neural TTS engine (if missing) + the selected
+/// language's voice model directly inside `%APPDATA%\Clair\voices\`, emitting live progress
+/// events over `clair://voice-install-progress`.
+#[tauri::command]
+pub async fn install_voice_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    lang: String,
+) -> Result<AudioStatus, CommandError> {
+    let Some(_guard) = state.try_begin_voice_install() else {
+        return Err(CommandError::internal(
+            "A voice download is already in progress — please wait for it to finish.",
+        ));
+    };
+
+    let progress_app = app.clone();
+    let model_id = state
+        .audio
+        .install_voice(&lang, move |progress| {
+            let _ = progress_app.emit(EVENT_VOICE_INSTALL_PROGRESS, &progress);
+        })
+        .await
+        .map_err(CommandError::from)?;
+
+    info!(lang = %lang, model_id = %model_id, "installed offline Piper neural voice");
+
+    Ok(AudioStatus {
+        cache: state.audio.cache_stats().map_err(CommandError::from)?,
+        piper: state.audio.piper_status(&LanguageCode::auto()),
+    })
+}
+
+/// Removes an installed offline Piper neural voice model while keeping the engine for others.
+#[tauri::command]
+pub fn remove_voice_model(
+    state: State<'_, AppState>,
+    lang: String,
+) -> Result<AudioStatus, CommandError> {
+    state
+        .audio
+        .remove_voice(&lang)
+        .map_err(CommandError::from)?;
+
+    info!(lang = %lang, "removed offline Piper neural voice");
+
+    Ok(AudioStatus {
+        cache: state.audio.cache_stats().map_err(CommandError::from)?,
+        piper: state.audio.piper_status(&LanguageCode::auto()),
+    })
 }
 
 /// Opens strictly allowlisted HTTPS learning resources (`YouGlish`, Google AI Studio, or Groq) in the user's browser.

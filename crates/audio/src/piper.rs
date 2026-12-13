@@ -11,6 +11,7 @@ use tokio::time::timeout;
 use tracing::warn;
 
 use crate::AudioSource;
+use crate::installer::{VoiceCatalogEntry, voice_catalog_with_status};
 use crate::wikimedia::FetchedAudio;
 
 /// Diagnostics exposed to Settings so the user sees whether local Piper neural TTS is active.
@@ -21,6 +22,8 @@ pub struct PiperStatus {
     pub voice_model_found: bool,
     pub voices_dir: String,
     pub active_model: Option<String>,
+    pub installed_voices: Vec<String>,
+    pub available_voices: Vec<VoiceCatalogEntry>,
 }
 
 /// Optional offline neural TTS backend backed by a locally installed `piper` binary + `.onnx`
@@ -37,6 +40,11 @@ impl LocalPiperTts {
     }
 
     #[must_use]
+    pub fn voices_dir(&self) -> &Path {
+        &self.voices_dir
+    }
+
+    #[must_use]
     pub fn status(&self, source_lang: &LanguageCode) -> PiperStatus {
         let binary = self.find_piper_binary();
         let model = if source_lang.is_auto() && self.voices_dir.is_dir() {
@@ -44,12 +52,16 @@ impl LocalPiperTts {
         } else {
             self.find_voice_model(source_lang)
         };
+        let installed_voices = list_installed_onnx_stems(&self.voices_dir);
+        let available_voices = voice_catalog_with_status(&self.voices_dir);
         PiperStatus {
             binary_found: binary.is_some(),
             voice_model_found: model.is_some(),
             voices_dir: self.voices_dir.display().to_string(),
             active_model: model
                 .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
+            installed_voices,
+            available_voices,
         }
     }
 
@@ -171,6 +183,20 @@ impl LocalPiperTts {
         let lang_prefix = format!("{}_", source_lang.as_str().to_ascii_lowercase());
         find_matching_onnx(&self.voices_dir, &lang_prefix)
     }
+}
+
+fn list_installed_onnx_stems(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut stems: Vec<String> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|path| path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("onnx"))
+        .filter_map(|path| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .collect();
+    stems.sort();
+    stems
 }
 
 fn find_matching_onnx(dir: &Path, lang_prefix: &str) -> Option<PathBuf> {

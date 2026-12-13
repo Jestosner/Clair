@@ -1,4 +1,4 @@
-# Clair (v1.0.0)
+# Clair (v1.0.1)
 
 **Clair** is a local-first Windows desktop background language-context assistant and Anki-style spaced-repetition studio built in **Rust + Tauri v2 + React/TypeScript**.
 
@@ -8,15 +8,15 @@ Started with **French → English**, designed from day one with `(source_lang, t
 
 ---
 
-## Key Features (1.0.0)
+## Key Features (1.0.1)
 
-- **Instant Background Lookup (`Ctrl+Alt+T`):** Runs silently in the Windows system tray as a single-instance background service (`Start at Windows sign-in` + `Start silently minimized`).
-- **Automatic AI Failover (Gemini + Groq):** Routes requests across Google Gemini (`gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash-lite`) and optional Groq (`llama-3.3-70b-versatile`) automatically on `429` rate limits or `503` high traffic.
+- **Instant Background Lookup (`Ctrl+Alt+T`):** Runs silently in the Windows system tray as a single-instance background service (`Start at Windows sign-in` + `Start silently minimized`), with automatic language detection across Latin, Arabic, Japanese, Korean, Chinese, Cyrillic, and more.
+- **Automatic AI Failover (Gemini + Groq):** Routes requests across Google Gemini (`gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash-lite`) and Groq (`qwen/qwen3.8-27b` → `openai/gpt-oss-120b` → `openai/gpt-oss-20b`, plus live model refresh) automatically on `429` rate limits or `503` high traffic.
 - **Zero-Token Human Pronunciation Pipeline:**
   1. Permanent local disk cache (`%APPDATA%\Clair\audio\`) for instant offline replay
   2. CC-licensed native-speaker human recordings from Wikimedia Commons / Lingua Libre
-  3. Optional offline neural TTS via Piper ONNX (`.\scripts\install-voice.ps1 -Lang fr`)
-  4. Native YouGlish WebView2 viewer for real native-speaker YouTube clips
+  3. One-click in-app offline neural voice installer (Piper ONNX: French, Arabic, English, Spanish, German, Italian — right inside Settings with live progress bar)
+  4. Native YouGlish WebView2 viewer with an integrated `← Back to Clair` bar for real native-speaker YouTube clips
 - **Anki-Style FSRS Spaced Repetition:** Full `rs-fsrs` scheduling (`Again [1]`, `Hard [2]`, `Good [3]`, `Easy [4]`) with live next-interval previews, Space-to-flip keyboard controls, Deck search/editing, and Lookup History.
 - **Warm Editorial Alabaster & Midnight Ink Themes:** Light & Dark themes synced live across both the Companion Studio and floating Lookup Popup, with offline-bundled `Cinzel` and `Inter` typography.
 - **100% Local-First Privacy:** Flashcards and lookup cache live locally in `%APPDATA%\Clair\clair.db` with one-click Anki CSV and full JSON backup exports; API keys live exclusively in Windows Credential Manager.
@@ -29,7 +29,7 @@ All domain rules sit in pure Rust at the center, while OS APIs, SQLite, HTTP, au
 
 ```text
 french_app/
-├── Cargo.toml                   # Virtual Cargo workspace (v1.0.0) + strict pedantic lints + release profile
+├── Cargo.toml                   # Virtual Cargo workspace (v1.0.1) + strict pedantic lints + release profile
 ├── crates/
 │   ├── audio/                   # Zero-token human audio: permanent disk cache, Wikimedia/Lingua Libre, & Piper ONNX
 │   ├── core/                    # Pure domain models, UTF-8 guardrails, FSRS scheduler, & core traits
@@ -60,10 +60,8 @@ french_app/
 npm --prefix ui install
 ```
 
-### 2. Optional: Install Offline French Neural Voice (Piper ONNX)
-```powershell
-.\scripts\install-voice.ps1 -Lang fr
-```
+### 2. Optional: Download Offline Neural Voices (In-App — No Scripts Needed)
+Open **Settings → Human Pronunciation & Offline Voice**, choose a language (French, Arabic, English, Spanish, German, or Italian), and click **Download voice**. (An optional CLI helper `.\scripts\install-voice.ps1 -Lang fr` is also included for automated setups.)
 
 ### 3. Run Clair in Development Mode
 ```powershell

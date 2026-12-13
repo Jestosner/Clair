@@ -160,11 +160,14 @@ pub fn run() {
             commands::get_groq_api_key_status,
             commands::set_groq_api_key,
             commands::delete_groq_api_key,
+            commands::list_groq_models,
             commands::export_cards_json,
             commands::export_cards_anki_csv,
             commands::resolve_pronunciation,
             commands::get_audio_status,
             commands::clear_audio_cache,
+            commands::install_voice_model,
+            commands::remove_voice_model,
             commands::open_external_url,
         ]);
 

@@ -163,17 +163,19 @@ fn build_provider_chain(
 
     let mut groq_entries = Vec::new();
     if let Some(key) = groq_key {
-        let model = settings.groq_model.trim();
-        let model = if model.is_empty() {
-            clair_core::DEFAULT_GROQ_MODEL
-        } else {
-            model
-        };
-        let provider = GroqProvider::new(GroqConfig::new(key).with_model(model))?;
-        groq_entries.push(ProviderEntry {
-            label: format!("groq:{model}"),
-            provider: Arc::new(provider),
-        });
+        let mut groq_models = vec![clair_core::normalize_groq_model(&settings.groq_model)];
+        for fallback in clair_core::DEFAULT_GROQ_FALLBACK_MODELS {
+            if !groq_models.iter().any(|existing| existing == fallback) {
+                groq_models.push((*fallback).to_owned());
+            }
+        }
+        for model in groq_models {
+            let provider = GroqProvider::new(GroqConfig::new(key.clone()).with_model(&model))?;
+            groq_entries.push(ProviderEntry {
+                label: format!("groq:{model}"),
+                provider: Arc::new(provider),
+            });
+        }
     }
 
     let mut ordered = Vec::new();

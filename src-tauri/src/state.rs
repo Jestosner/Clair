@@ -51,8 +51,18 @@ pub struct AppState {
     pub secrets: Arc<dyn SecretStore>,
     pub audio: Arc<AudioService>,
     popup_pinned: AtomicBool,
+    voice_install_active: AtomicBool,
     latest_lookup: Mutex<LookupSnapshot>,
     clips_return_target: Mutex<String>,
+}
+
+/// RAII guard resetting `voice_install_active` when a voice download finishes or errors.
+pub struct VoiceInstallGuard<'a>(&'a AtomicBool);
+
+impl Drop for VoiceInstallGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl AppState {
@@ -71,9 +81,18 @@ impl AppState {
             secrets,
             audio,
             popup_pinned: AtomicBool::new(false),
+            voice_install_active: AtomicBool::new(false),
             latest_lookup: Mutex::new(LookupSnapshot::Idle),
             clips_return_target: Mutex::new("main".to_owned()),
         }
+    }
+
+    #[must_use]
+    pub fn try_begin_voice_install(&self) -> Option<VoiceInstallGuard<'_>> {
+        self.voice_install_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| VoiceInstallGuard(&self.voice_install_active))
     }
 
     #[must_use]

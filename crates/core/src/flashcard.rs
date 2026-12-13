@@ -18,8 +18,36 @@ pub const DEFAULT_GEMINI_MODEL: &str = "gemini-4-hydrogen";
 /// Default automatic Gemini fallback models tried if the primary model hits `429` or `503`.
 pub const DEFAULT_GEMINI_FALLBACK_MODELS: &[&str] = &["gemini-3.8-flash", "gemini-3.5-flash-lite"];
 
-/// Default Groq model ID (fast LPU inference with generous free tier).
-pub const DEFAULT_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
+/// Default Groq model ID (`qwen/qwen3.8-27b`: fast, multilingual, strict structured JSON).
+pub const DEFAULT_GROQ_MODEL: &str = "qwen/qwen3.8-27b";
+
+/// Ordered automatic Groq fallback models tried if the selected Groq model fails or rate-limits.
+pub const DEFAULT_GROQ_FALLBACK_MODELS: &[&str] = &[
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+];
+
+/// Normalizes shorthand or decommissioned Groq model IDs to active models so upgraded users
+/// never hit Groq `model_decommissioned` or missing-prefix errors.
+#[must_use]
+pub fn normalize_groq_model(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        ""
+        | "qwen3.8-27b"
+        | "qwen-3.8-27b"
+        | "qwen3.8-27b-instruct"
+        | "qwen/qwen3-32b"
+        | "qwen/qwen3.6-27b"
+        | "llama-3.3-70b-versatile"
+        | "llama-3.1-8b-instant"
+        | "mixtral-8x7b-32768"
+        | "meta-llama/llama-4-scout-17b-16e-instruct"
+        | "meta-llama/llama-4-maverick-17b-128e-instruct" => DEFAULT_GROQ_MODEL.to_owned(),
+        _ => trimmed.to_owned(),
+    }
+}
 
 /// Which AI provider Clair tries first before falling back across the configured chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -390,7 +418,26 @@ mod tests {
         assert_eq!(settings.target_lang, LanguageCode::english());
         assert_eq!(settings.hotkey, "Ctrl+Alt+T");
         assert_eq!(settings.gemini_model, "gemini-4-hydrogen");
+        assert_eq!(settings.groq_model, "qwen/qwen3.8-27b");
         assert_eq!(settings.max_selection_chars, 1_500);
         assert!(!settings.daily_reminder_enabled);
+    }
+
+    #[test]
+    fn normalizes_shorthand_and_decommissioned_groq_models() {
+        assert_eq!(normalize_groq_model(""), "qwen/qwen3.8-27b");
+        assert_eq!(normalize_groq_model("qwen3.8-27b"), "qwen/qwen3.8-27b");
+        assert_eq!(
+            normalize_groq_model("llama-3.3-70b-versatile"),
+            "qwen/qwen3.8-27b"
+        );
+        assert_eq!(
+            normalize_groq_model("llama-3.1-8b-instant"),
+            "qwen/qwen3.8-27b"
+        );
+        assert_eq!(
+            normalize_groq_model("openai/gpt-oss-120b"),
+            "openai/gpt-oss-120b"
+        );
     }
 }

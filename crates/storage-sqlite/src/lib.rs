@@ -586,8 +586,12 @@ impl Storage for SqliteStorage {
             .map_err(map_db_err)?;
 
         match json {
-            Some(raw) => serde_json::from_str(&raw)
-                .map_err(|err| CoreError::Storage(format!("corrupt settings JSON: {err}"))),
+            Some(raw) => {
+                let mut settings: AppSettings = serde_json::from_str(&raw)
+                    .map_err(|err| CoreError::Storage(format!("corrupt settings JSON: {err}")))?;
+                settings.groq_model = clair_core::normalize_groq_model(&settings.groq_model);
+                Ok(settings)
+            }
             None => Ok(AppSettings::default()),
         }
     }

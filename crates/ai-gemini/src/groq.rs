@@ -2,9 +2,11 @@ use std::time::Duration;
 
 use clair_core::{
     AiProvider, BoxFuture, CoreError, DEFAULT_GROQ_MODEL, ExplainRequest, Explanation,
+    normalize_groq_model,
 };
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
+use tracing::warn;
 
 use crate::{classify_http_error, parse_explanation_json, prompt};
 
@@ -46,8 +48,9 @@ impl GroqConfig {
 
 /// Async Groq Chat Completions client implementing [`AiProvider`].
 ///
-/// Uses `response_format: { "type": "json_object" }` so it works reliably across
-/// `llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, and newer Groq models.
+/// Supports `qwen/qwen3.8-27b` (fast instruct mode with `reasoning_effort: "none"`),
+/// `openai/gpt-oss-120b` / `openai/gpt-oss-20b` (`reasoning_effort: "low"`), and any
+/// active OpenAI-compatible Groq chat model.
 #[derive(Debug, Clone)]
 pub struct GroqProvider {
     client: Client,
@@ -72,52 +75,84 @@ impl GroqProvider {
             return Err(CoreError::AiAuthMissing);
         }
 
-        let model = self.config.model.trim();
-        if model.is_empty() {
-            return Err(CoreError::AiProvider(
-                "Groq model ID cannot be empty".to_owned(),
-            ));
-        }
-
+        let model = normalize_groq_model(&self.config.model);
         let endpoint = format!(
             "{}/v1/chat/completions",
             self.config.base_url.trim_end_matches('/')
         );
 
-        let body = ChatCompletionRequest {
-            model,
-            temperature: 0.2,
-            response_format: ResponseFormat {
-                kind: "json_object",
+        let messages = vec![
+            ChatMessage {
+                role: "system",
+                content: prompt::build_system_instruction(
+                    &request.source_lang,
+                    &request.target_lang,
+                ),
             },
-            messages: vec![
-                ChatMessage {
-                    role: "system",
-                    content: prompt::build_system_instruction(
-                        &request.source_lang,
-                        &request.target_lang,
-                    ),
-                },
-                ChatMessage {
-                    role: "user",
-                    content: prompt::build_user_prompt(request),
-                },
-            ],
+            ChatMessage {
+                role: "user",
+                content: prompt::build_user_prompt(request),
+            },
+        ];
+
+        // Attempt 1: structured JSON object mode + optimal fast reasoning effort per model family.
+        let primary_body = ChatCompletionRequest {
+            model: &model,
+            temperature: 0.2,
+            reasoning_effort: reasoning_effort_for_model(&model),
+            response_format: Some(ResponseFormat {
+                kind: "json_object",
+            }),
+            messages: &messages,
         };
 
+        match self.send_chat(&endpoint, api_key, &primary_body).await {
+            Ok(raw_text) => parse_explanation_json(&raw_text),
+            Err(SendChatError::BadRequest(first_err)) => {
+                // Retry once without `response_format` / `reasoning_effort` in case a model
+                // rejects JSON-mode constraints or returned `json_validate_failed`.
+                warn!(
+                    model = %model,
+                    error = %first_err,
+                    "Groq rejected strict JSON/reasoning options; retrying in plain chat mode"
+                );
+                let fallback_body = ChatCompletionRequest {
+                    model: &model,
+                    temperature: 0.2,
+                    reasoning_effort: None,
+                    response_format: None,
+                    messages: &messages,
+                };
+                let raw_text = self
+                    .send_chat(&endpoint, api_key, &fallback_body)
+                    .await
+                    .map_err(SendChatError::into_core)?;
+                parse_explanation_json(&raw_text)
+            }
+            Err(other) => Err(other.into_core()),
+        }
+    }
+
+    async fn send_chat(
+        &self,
+        endpoint: &str,
+        api_key: &str,
+        body: &ChatCompletionRequest<'_>,
+    ) -> Result<String, SendChatError> {
         let response = self
             .client
-            .post(&endpoint)
+            .post(endpoint)
             .bearer_auth(api_key)
-            .json(&body)
+            .json(body)
             .send()
             .await
             .map_err(|err| {
-                if err.is_timeout() {
+                let core = if err.is_timeout() {
                     CoreError::AiProvider("Groq request timed out".to_owned())
                 } else {
                     CoreError::AiProvider(format!("network error contacting Groq: {err}"))
-                }
+                };
+                SendChatError::Fatal(core)
             })?;
 
         let status = response.status();
@@ -129,23 +164,34 @@ impl GroqProvider {
 
         if !status.is_success() {
             let err_body = response.text().await.unwrap_or_default();
-            return Err(classify_http_error(status, retry_after_secs, &err_body));
+            let classified = classify_http_error(status, retry_after_secs, &err_body);
+            // Retryable 400 only when the model itself exists (don't retry missing/decommissioned models).
+            let is_missing_model = err_body.contains("model_not_found")
+                || err_body.contains("model_decommissioned")
+                || err_body.contains("does not exist");
+            if status == StatusCode::BAD_REQUEST && !is_missing_model {
+                return Err(SendChatError::BadRequest(classified));
+            }
+            return Err(SendChatError::Fatal(classified));
         }
 
         let parsed: ChatCompletionResponse = response.json().await.map_err(|err| {
-            CoreError::AiProvider(format!("failed to decode Groq response envelope: {err}"))
+            SendChatError::Fatal(CoreError::AiProvider(format!(
+                "failed to decode Groq response envelope: {err}"
+            )))
         })?;
 
-        let raw_text = parsed
+        parsed
             .choices
             .into_iter()
             .next()
             .and_then(|c| c.message.content)
+            .filter(|text| !text.trim().is_empty())
             .ok_or_else(|| {
-                CoreError::AiProvider("Groq returned an empty completion choice".to_owned())
-            })?;
-
-        parse_explanation_json(&raw_text)
+                SendChatError::Fatal(CoreError::AiProvider(
+                    "Groq returned an empty completion choice".to_owned(),
+                ))
+            })
     }
 }
 
@@ -158,12 +204,124 @@ impl AiProvider for GroqProvider {
     }
 }
 
+/// Fetches live active chat-capable models from Groq (`GET /v1/models`), filtering out audio,
+/// TTS, moderation, and inactive models, with preferred models ordered first.
+pub async fn list_groq_chat_models(
+    api_key: &str,
+    base_url: &str,
+) -> Result<Vec<String>, CoreError> {
+    let key = api_key.trim();
+    if key.is_empty() {
+        return Err(CoreError::AiAuthMissing);
+    }
+
+    let client = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|err| CoreError::AiProvider(format!("failed to build Groq HTTP client: {err}")))?;
+
+    let endpoint = format!("{}/v1/models", base_url.trim_end_matches('/'));
+    let response = client
+        .get(&endpoint)
+        .bearer_auth(key)
+        .send()
+        .await
+        .map_err(|err| {
+            CoreError::AiProvider(format!("network error listing Groq models: {err}"))
+        })?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let err_body = response.text().await.unwrap_or_default();
+        return Err(classify_http_error(status, None, &err_body));
+    }
+
+    let payload: GroqModelsResponse = response.json().await.map_err(|err| {
+        CoreError::AiProvider(format!("failed to decode Groq models list: {err}"))
+    })?;
+
+    let mut models: Vec<String> = payload
+        .data
+        .into_iter()
+        .filter(|entry| entry.active.unwrap_or(true) && is_chat_explanation_model(&entry.id))
+        .map(|entry| entry.id)
+        .collect();
+
+    models.sort_by(|a, b| {
+        model_priority(a)
+            .cmp(&model_priority(b))
+            .then_with(|| a.cmp(b))
+    });
+    models.dedup();
+    Ok(models)
+}
+
+/// Picks the optimal low-latency `reasoning_effort` for Groq reasoning model families.
+///
+/// - `qwen/qwen3.8-27b` (and other `qwen/qwen3*` models) support `"none"` for fast direct JSON.
+/// - `openai/gpt-oss-*` models require `"low" | "medium" | "high"` (not `"none"`).
+/// - Standard non-reasoning chat models omit the field completely.
+#[must_use]
+pub fn reasoning_effort_for_model(model: &str) -> Option<&'static str> {
+    let lower = model.trim().to_ascii_lowercase();
+    if lower.starts_with("qwen/qwen3") {
+        Some("none")
+    } else if lower.starts_with("openai/gpt-oss") {
+        Some("low")
+    } else {
+        None
+    }
+}
+
+fn is_chat_explanation_model(model_id: &str) -> bool {
+    const EXCLUDED_FRAGMENTS: &[&str] = &[
+        "whisper",
+        "tts",
+        "orpheus",
+        "playai",
+        "prompt-guard",
+        "safeguard",
+        "llama-guard",
+        "compound",
+        "embedding",
+        "rerank",
+        "moderation",
+    ];
+    let lower = model_id.to_ascii_lowercase();
+    !lower.is_empty() && !EXCLUDED_FRAGMENTS.iter().any(|frag| lower.contains(frag))
+}
+
+fn model_priority(model_id: &str) -> u8 {
+    match model_id {
+        "qwen/qwen3.8-27b" => 0,
+        "openai/gpt-oss-120b" => 1,
+        "openai/gpt-oss-20b" => 2,
+        _ => 10,
+    }
+}
+
+enum SendChatError {
+    BadRequest(CoreError),
+    Fatal(CoreError),
+}
+
+impl SendChatError {
+    fn into_core(self) -> CoreError {
+        match self {
+            Self::BadRequest(err) | Self::Fatal(err) => err,
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct ChatCompletionRequest<'a> {
     model: &'a str,
     temperature: f32,
-    response_format: ResponseFormat,
-    messages: Vec<ChatMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<ResponseFormat>,
+    messages: &'a [ChatMessage],
 }
 
 #[derive(Serialize)]
@@ -192,4 +350,17 @@ struct ChatChoice {
 #[derive(Deserialize)]
 struct ChatChoiceMessage {
     content: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GroqModelsResponse {
+    #[serde(default)]
+    data: Vec<GroqModelEntry>,
+}
+
+#[derive(Deserialize)]
+struct GroqModelEntry {
+    id: String,
+    #[serde(default)]
+    active: Option<bool>,
 }

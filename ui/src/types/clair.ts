@@ -140,11 +140,29 @@ export interface AudioCacheStats {
   totalBytes: number;
 }
 
+export interface VoiceCatalogEntry {
+  lang: string;
+  label: string;
+  modelId: string;
+  sizeMb: number;
+  installed: boolean;
+}
+
+export interface VoiceInstallProgress {
+  lang: string;
+  stage: string;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number;
+}
+
 export interface PiperStatus {
   binaryFound: boolean;
   voiceModelFound: boolean;
   voicesDir: string;
   activeModel: string | null;
+  installedVoices: string[];
+  availableVoices: VoiceCatalogEntry[];
 }
 
 export interface AudioStatus {

@@ -64,10 +64,11 @@ impl fmt::Display for LanguageCode {
 /// Sociolinguistic register / tone of a phrase in context.
 ///
 /// `Copy` is derived because this fieldless enum is just 1 byte — no heap allocation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Register {
     Formal,
+    #[default]
     Neutral,
     Casual,
     Slang,
@@ -77,6 +78,7 @@ pub enum Register {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdiomNote {
     pub expression: String,
+    #[serde(default, deserialize_with = "deserialize_string_or_null")]
     pub literal: String,
     pub meaning: String,
 }
@@ -94,10 +96,15 @@ pub struct Explanation {
     #[serde(default, deserialize_with = "deserialize_optional_lang")]
     pub detected_language: Option<LanguageCode>,
     pub meaning: String,
+    #[serde(default)]
     pub literal_translation: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_vec_or_null")]
     pub idioms: Vec<IdiomNote>,
+    #[serde(default, deserialize_with = "deserialize_register")]
     pub register: Register,
+    #[serde(default, deserialize_with = "deserialize_vec_or_null")]
     pub grammar_notes: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_vec_or_null")]
     pub examples: Vec<ExampleSentence>,
 }
 
@@ -221,6 +228,43 @@ where
 {
     let raw = Option::<String>::deserialize(deserializer)?;
     Ok(raw.as_deref().and_then(normalize_detected_lang))
+}
+
+fn deserialize_vec_or_null<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn deserialize_string_or_null<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn deserialize_register<'de, D>(deserializer: D) -> Result<Register, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    let Some(text) = raw else {
+        return Ok(Register::Neutral);
+    };
+    let normalized = text.trim().to_ascii_lowercase();
+    let register = match normalized.as_str() {
+        "formal" | "polite" | "literary" | "academic" | "elevated" | "professional" => {
+            Register::Formal
+        }
+        "casual" | "informal" | "colloquial" | "conversational" | "familiar" | "everyday" => {
+            Register::Casual
+        }
+        "slang" | "vulgar" | "argot" | "street" | "taboo" => Register::Slang,
+        _ => Register::Neutral,
+    };
+    Ok(register)
 }
 
 /// Normalizes a phrase for cache lookups and duplicate-card detection:
@@ -372,5 +416,28 @@ mod tests {
             resolve_detected_language("Il m'a posé un lapin", &exp),
             LanguageCode::french()
         );
+    }
+
+    #[test]
+    fn explanation_deserializes_leniently_for_open_weight_models() {
+        let json = r#"{
+            "detected_language": "Egyptian Arabic",
+            "meaning": "Sounds good!",
+            "literal_translation": null,
+            "idioms": null,
+            "register": "Informal",
+            "grammar_notes": null,
+            "examples": null
+        }"#;
+
+        let parsed: Explanation = serde_json::from_str(json).expect("lenient JSON should parse");
+        assert_eq!(
+            parsed.detected_language.as_ref().map(LanguageCode::as_str),
+            Some("ar")
+        );
+        assert_eq!(parsed.register, Register::Casual);
+        assert_eq!(parsed.idioms.len(), 0);
+        assert_eq!(parsed.grammar_notes.len(), 0);
+        assert_eq!(parsed.examples.len(), 0);
     }
 }

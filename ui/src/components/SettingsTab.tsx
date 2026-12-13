@@ -1,5 +1,14 @@
-import { useEffect, useState } from "react";
-import { Check, ChevronDown, Copy, Download, KeyRound, Zap } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  Download,
+  KeyRound,
+  Loader2,
+  RefreshCw,
+  Trash2,
+  Zap,
+} from "lucide-react";
 
 import { clairApi, downloadTextFile, parseCommandError } from "../lib/api";
 import type {
@@ -7,6 +16,7 @@ import type {
   AppSettings,
   AudioStatus,
   PrimaryAiProvider,
+  VoiceInstallProgress,
 } from "../types/clair";
 import { LANGUAGE_OPTIONS } from "../types/clair";
 import { ToggleSwitch } from "./BrandMark";
@@ -19,23 +29,62 @@ const GEMINI_MODEL_PRESETS = [
 ];
 
 const GROQ_MODEL_PRESETS = [
-  "llama-3.3-70b-versatile",
-  "llama-3.1-8b-instant",
-  "mixtral-8x7b-32768",
+  "qwen/qwen3.8-27b",
+  "openai/gpt-oss-120b",
+  "openai/gpt-oss-20b",
 ];
+
+const GROQ_MODEL_LABELS: Record<string, string> = {
+  "qwen/qwen3.8-27b": "qwen/qwen3.8-27b · Qwen 3.8 27B (Recommended)",
+  "openai/gpt-oss-120b": "openai/gpt-oss-120b · GPT-OSS 120B",
+  "openai/gpt-oss-20b": "openai/gpt-oss-20b · GPT-OSS 20B (Ultra-fast)",
+};
+
+function formatGroqModelLabel(modelId: string): string {
+  return GROQ_MODEL_LABELS[modelId] ?? modelId;
+}
+
+function formatMegabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [keyStatus, setKeyStatus] = useState<ApiKeyStatus | null>(null);
   const [groqKeyStatus, setGroqKeyStatus] = useState<ApiKeyStatus | null>(null);
   const [audioStatus, setAudioStatus] = useState<AudioStatus | null>(null);
+  const [liveGroqModels, setLiveGroqModels] = useState<string[]>([]);
+  const [loadingGroqModels, setLoadingGroqModels] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [groqKeyInput, setGroqKeyInput] = useState("");
   const [fallbackModelsInput, setFallbackModelsInput] = useState("");
+  const [selectedVoiceLang, setSelectedVoiceLang] = useState("fr");
+  const [installingVoice, setInstallingVoice] = useState(false);
+  const [removingVoice, setRemovingVoice] = useState(false);
+  const [voiceProgress, setVoiceProgress] = useState<VoiceInstallProgress | null>(null);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [copiedCmd, setCopiedCmd] = useState(false);
+
+  const refreshLiveGroqModels = useCallback(async (showFeedback = false) => {
+    setLoadingGroqModels(true);
+    try {
+      const models = await clairApi.listGroqModels();
+      setLiveGroqModels(models);
+      if (showFeedback) {
+        setNotice({
+          kind: "ok",
+          text: `Loaded ${models.length} active Groq ${models.length === 1 ? "model" : "models"}.`,
+        });
+      }
+    } catch (err) {
+      if (showFeedback) {
+        setNotice({ kind: "err", text: parseCommandError(err).message });
+      }
+    } finally {
+      setLoadingGroqModels(false);
+    }
+  }, []);
 
   useEffect(() => {
     void Promise.all([
@@ -51,10 +100,25 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         setGroqKeyStatus(gk);
         setAudioStatus(a);
         setDirty(false);
+        if (gk.configured) {
+          void refreshLiveGroqModels(false);
+        }
       })
       .catch((err) => {
         setNotice({ kind: "err", text: parseCommandError(err).message });
       });
+  }, [refreshLiveGroqModels]);
+
+  useEffect(() => {
+    const unlistenPromise = clairApi
+      .onVoiceInstallProgress((progress) => {
+        setVoiceProgress(progress);
+      })
+      .catch(() => () => {});
+
+    return () => {
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
   }, []);
 
   const patchSettings = (patch: Partial<AppSettings>) => {
@@ -102,6 +166,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         setGroqKeyStatus(updated);
         setGroqKeyInput("");
         setNotice({ kind: "ok", text: "Groq API key stored in Windows Credential Manager." });
+        void refreshLiveGroqModels(false);
       } else {
         const updated = await clairApi.setApiKey(raw);
         setKeyStatus(updated);
@@ -120,6 +185,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       if (isGroq) {
         const updated = await clairApi.deleteGroqApiKey();
         setGroqKeyStatus(updated);
+        setLiveGroqModels([]);
         setNotice({ kind: "ok", text: "Groq API key removed." });
       } else {
         const updated = await clairApi.deleteApiKey();
@@ -138,6 +204,49 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       setNotice({ kind: "ok", text: "Cleared local pronunciation audio cache." });
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
+    }
+  };
+
+  const handleInstallVoice = async () => {
+    if (installingVoice || removingVoice) return;
+    setInstallingVoice(true);
+    setVoiceProgress({
+      lang: selectedVoiceLang,
+      stage: "Preparing download…",
+      downloadedBytes: 0,
+      totalBytes: null,
+      percent: 2,
+    });
+    setNotice(null);
+    try {
+      const updated = await clairApi.installVoiceModel(selectedVoiceLang);
+      setAudioStatus(updated);
+      const installedEntry = updated.piper.availableVoices.find(
+        (v) => v.lang === selectedVoiceLang,
+      );
+      setNotice({
+        kind: "ok",
+        text: `${installedEntry?.label ?? selectedVoiceLang.toUpperCase()} offline voice installed and ready.`,
+      });
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    } finally {
+      setInstallingVoice(false);
+      setVoiceProgress(null);
+    }
+  };
+
+  const handleRemoveVoice = async (lang: string) => {
+    if (installingVoice || removingVoice) return;
+    setRemovingVoice(true);
+    try {
+      const updated = await clairApi.removeVoiceModel(lang);
+      setAudioStatus(updated);
+      setNotice({ kind: "ok", text: `Removed offline voice (${lang.toUpperCase()}).` });
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    } finally {
+      setRemovingVoice(false);
     }
   };
 
@@ -174,25 +283,23 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
   const isGroq = settings.primary_provider === "groq";
   const activeKeyStatus = isGroq ? groqKeyStatus : keyStatus;
   const activeProviderLabel = isGroq ? "Groq" : "Gemini";
-  const activeModels = isGroq ? GROQ_MODEL_PRESETS : GEMINI_MODEL_PRESETS;
+
+  // Merge curated active Groq presets with live models returned by Groq's `/v1/models`.
+  const mergedGroqModels = Array.from(
+    new Set([...GROQ_MODEL_PRESETS, ...liveGroqModels]),
+  );
+  const activeModels = isGroq ? mergedGroqModels : GEMINI_MODEL_PRESETS;
   const activeModelValue = isGroq ? settings.groq_model : settings.gemini_model;
   const modelOptions = activeModels.includes(activeModelValue)
     ? activeModels
     : [activeModelValue, ...activeModels];
-  const installCmd = ".\\scripts\\install-voice.ps1 -Lang fr";
+
+  const availableVoices = audioStatus?.piper.availableVoices ?? [];
+  const installedCatalogVoices = availableVoices.filter((v) => v.installed);
+  const selectedVoiceSpec = availableVoices.find((v) => v.lang === selectedVoiceLang);
   const piperActive = Boolean(
     audioStatus?.piper.binaryFound && audioStatus?.piper.voiceModelFound,
   );
-
-  const handleCopyInstallCmd = async () => {
-    try {
-      await navigator.clipboard.writeText(installCmd);
-      setCopiedCmd(true);
-      setTimeout(() => setCopiedCmd(false), 1800);
-    } catch {
-      setNotice({ kind: "err", text: "Could not copy command to clipboard." });
-    }
-  };
 
   return (
     <div className="flex flex-col gap-[10px] px-[40px] pt-[2px] pb-[24px]">
@@ -203,11 +310,12 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         </h1>
         {notice && (
           <span
-            className={`rounded-[6px] px-[10px] py-[4px] text-[11px] font-medium ${
+            className={`max-w-[420px] truncate rounded-[6px] px-[10px] py-[4px] text-[11px] font-medium ${
               notice.kind === "ok"
                 ? "bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
                 : "bg-[var(--clair-bg-rose-soft)] text-[var(--clair-text-rose)]"
             }`}
+            title={notice.text}
           >
             {notice.text}
           </span>
@@ -308,7 +416,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         </div>
       </section>
 
-      {/* 2. LANGUAGE & SHORTCUT (matches Figma: Explanation language + Hotkey; source auto-detected) */}
+      {/* 2. LANGUAGE & SHORTCUT */}
       <section className="flex flex-col gap-[8px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[11px]">
         <div className="flex items-center justify-between">
           <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
@@ -355,7 +463,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         </div>
       </section>
 
-      {/* 3. AI PROVIDER & MODEL (Figma Proto / 08a & 08b) */}
+      {/* 3. AI PROVIDER & MODEL */}
       <section className="flex flex-col gap-[8px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[11px]">
         <div className="flex flex-wrap items-center justify-between gap-[8px]">
           <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
@@ -403,12 +511,31 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
 
         {/* Active Provider Model + API Key Row */}
         <div className="grid grid-cols-1 gap-[12px] sm:grid-cols-2">
-          <label className="flex flex-col gap-[4px]">
-            <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
-              {isGroq ? "Groq model" : "Gemini model"}
-            </span>
+          <div className="flex flex-col gap-[4px]">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="ai-model-select"
+                className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]"
+              >
+                {isGroq ? "Groq model" : "Gemini model"}
+              </label>
+              {isGroq && groqKeyStatus?.configured && (
+                <button
+                  type="button"
+                  disabled={loadingGroqModels}
+                  onClick={() => void refreshLiveGroqModels(true)}
+                  className="inline-flex items-center gap-[4px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-brand)] hover:underline disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`size-[10px] ${loadingGroqModels ? "animate-spin" : ""}`}
+                  />
+                  Refresh models
+                </button>
+              )}
+            </div>
             <div className="relative h-[38px]">
               <select
+                id="ai-model-select"
                 value={activeModelValue}
                 onChange={(e) =>
                   patchSettings(
@@ -419,13 +546,13 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
               >
                 {modelOptions.map((model) => (
                   <option key={model} value={model}>
-                    {model}
+                    {isGroq ? formatGroqModelLabel(model) : model}
                   </option>
                 ))}
               </select>
               <ChevronDown className="pointer-events-none absolute top-1/2 right-[12px] size-[15px] -translate-y-1/2 text-[var(--clair-text-muted)]" />
             </div>
-          </label>
+          </div>
 
           <form onSubmit={handleSaveActiveKey} className="flex flex-col gap-[4px]">
             <div className="flex items-center justify-between">
@@ -466,8 +593,8 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
           </form>
         </div>
 
-        {/* Fallback chain configuration & failover status (compact) */}
-        {!isGroq && (
+        {/* Fallback chain configuration & failover status */}
+        {!isGroq ? (
           <label className="flex items-center justify-between gap-[10px] pt-[2px]">
             <span className="shrink-0 text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
               Auto-fallback models
@@ -483,17 +610,21 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
               className="h-[28px] max-w-[420px] flex-1 rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-canvas)] px-[10px] font-mono text-[11px] text-[var(--clair-text-secondary)] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
             />
           </label>
+        ) : (
+          <p className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+            Automatic Groq fallback: qwen/qwen3.8-27b → openai/gpt-oss-120b → openai/gpt-oss-20b
+          </p>
         )}
 
         {keyStatus?.configured && groqKeyStatus?.configured && (
           <p className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-emerald)]">
-            Automatic failover active:{" "}
+            Cross-provider failover active:{" "}
             {isGroq ? "Groq → Google Gemini" : "Google Gemini → Groq"}
           </p>
         )}
       </section>
 
-      {/* 4. HUMAN PRONUNCIATION & OFFLINE VOICE */}
+      {/* 4. HUMAN PRONUNCIATION & OFFLINE VOICE (1-Click In-App Installer) */}
       <section className="flex flex-col gap-[8px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[11px]">
         <div className="flex flex-wrap items-center justify-between gap-[8px]">
           <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
@@ -508,8 +639,10 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
               }`}
             >
               {piperActive
-                ? `Piper voice: ${audioStatus?.piper.activeModel ?? "Active"}`
-                : "Piper voice: Not installed"}
+                ? `${audioStatus?.piper.installedVoices.length ?? 1} offline ${
+                    (audioStatus?.piper.installedVoices.length ?? 1) === 1 ? "voice" : "voices"
+                  } ready`
+                : "Offline voice: Not installed"}
             </span>
             <button
               type="button"
@@ -527,20 +660,92 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleCopyInstallCmd()}
-          className="flex w-full items-center justify-between rounded-[8px] border border-[var(--clair-border-brand)] bg-[var(--clair-bg-canvas)] px-[10px] py-[6px] text-left transition-colors hover:border-[var(--clair-border-brand-focus)]"
-        >
-          <span className="truncate font-mono text-[10px] font-medium leading-[14px] text-[var(--clair-text-brand)]">
-            Install voice:&nbsp;&nbsp;{installCmd}
-          </span>
-          {copiedCmd ? (
-            <Check className="size-[13px] shrink-0 text-[var(--clair-text-emerald)]" />
+        <p className="text-[11px] leading-[15px] text-[var(--clair-text-muted)]">
+          Download studio-quality offline neural voices directly inside Clair — zero scripts or
+          API tokens required.
+        </p>
+
+        {/* One-Click Voice Picker + Install / Remove Action */}
+        <div className="flex items-center gap-[8px]">
+          <div className="relative h-[38px] min-w-0 flex-1">
+            <select
+              aria-label="Offline neural voice language"
+              value={selectedVoiceLang}
+              disabled={installingVoice}
+              onChange={(e) => setSelectedVoiceLang(e.target.value)}
+              className="h-full w-full appearance-none rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] pr-[30px] pl-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none disabled:opacity-60"
+            >
+              {availableVoices.map((voice) => (
+                <option key={voice.lang} value={voice.lang}>
+                  {voice.label} · ~{voice.sizeMb} MB{voice.installed ? " ✓ Installed" : ""}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-1/2 right-[12px] size-[15px] -translate-y-1/2 text-[var(--clair-text-muted)]" />
+          </div>
+
+          {selectedVoiceSpec?.installed && audioStatus?.piper.binaryFound ? (
+            <button
+              type="button"
+              disabled={removingVoice || installingVoice}
+              onClick={() => void handleRemoveVoice(selectedVoiceSpec.lang)}
+              className="inline-flex h-[38px] shrink-0 items-center gap-[6px] rounded-[10px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-secondary)] transition-colors hover:border-[var(--clair-border-rose)] hover:text-[var(--clair-text-rose)] disabled:opacity-50"
+            >
+              <Trash2 className="size-[13px]" />
+              {removingVoice ? "Removing…" : "Remove"}
+            </button>
           ) : (
-            <Copy className="size-[13px] shrink-0 text-[var(--clair-text-brand)]" />
+            <button
+              type="button"
+              disabled={installingVoice || removingVoice}
+              onClick={() => void handleInstallVoice()}
+              className="inline-flex h-[38px] shrink-0 items-center gap-[6px] rounded-[10px] bg-[var(--clair-bg-brand-solid)] px-[14px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)] disabled:opacity-60"
+            >
+              {installingVoice ? (
+                <Loader2 className="size-[13px] animate-spin" />
+              ) : (
+                <Download className="size-[13px]" />
+              )}
+              {installingVoice ? "Installing…" : "Download voice"}
+            </button>
           )}
-        </button>
+        </div>
+
+        {/* Live Download Progress Bar */}
+        {installingVoice && voiceProgress && (
+          <div className="flex flex-col gap-[4px] pt-[2px]">
+            <div className="flex items-center justify-between text-[10px] font-medium leading-[14px] text-[var(--clair-text-secondary)]">
+              <span>{voiceProgress.stage}</span>
+              <span>
+                {voiceProgress.totalBytes
+                  ? `${formatMegabytes(voiceProgress.downloadedBytes)} / ${formatMegabytes(voiceProgress.totalBytes)} · `
+                  : ""}
+                {voiceProgress.percent}%
+              </span>
+            </div>
+            <div className="h-[6px] w-full overflow-hidden rounded-full bg-[var(--clair-bg-subtle)]">
+              <div
+                className="h-full rounded-full bg-[var(--clair-bg-brand-solid)] transition-[width] duration-150"
+                style={{ width: `${Math.max(4, voiceProgress.percent)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Installed Voice Pills */}
+        {installedCatalogVoices.length > 0 && (
+          <div className="flex flex-wrap items-center gap-[6px] pt-[2px]">
+            {installedCatalogVoices.map((voice) => (
+              <span
+                key={voice.lang}
+                className="inline-flex items-center gap-[4px] rounded-[6px] bg-[var(--clair-bg-emerald-soft)] px-[8px] py-[2px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-emerald)]"
+              >
+                <Check className="size-[10px]" />
+                {voice.label}
+              </span>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* 5. DATA & BACKUPS */}
