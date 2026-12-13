@@ -62,7 +62,8 @@
     "shortDescription": "Background language-context assistant and spaced-repetition studio",
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "nsis/hooks.nsh"
       }
     }
   }
