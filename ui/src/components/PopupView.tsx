@@ -3,31 +3,41 @@ import {
   AlertCircle,
   BookmarkCheck,
   BookmarkPlus,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   MessageSquarePlus,
   Pin,
   PinOff,
-  RefreshCw,
   Send,
+  Sparkles,
   X,
 } from "lucide-react";
 
 import { clairApi, parseCommandError } from "../lib/api";
+import { useTheme } from "../lib/theme";
 import type { CommandError, LookupResult, LookupSnapshot, NewFlashcard } from "../types/clair";
+import { BrandAppIcon, BrandLogoLockup } from "./BrandMark";
 import { ExplanationCard } from "./ExplanationCard";
 
-export function PopupView() {
-  const [snapshot, setSnapshot] = useState<LookupSnapshot>({ status: "idle" });
-  const [pinned, setPinned] = useState(false);
+const COMPACT_HEIGHT = 500;
+const EXPANDED_HEIGHT = 670;
 
-  // Optional conversation context + follow-up question
-  const [showContextBar, setShowContextBar] = useState(false);
-  const [extraContext, setExtraContext] = useState("");
+export function PopupView() {
+  useTheme();
+
+  const [snapshot, setSnapshot] = useState<LookupSnapshot>({ status: "idle" });
+  const [hotkey, setHotkey] = useState("Ctrl+Alt+T");
+  const [pinned, setPinned] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  // Follow-up input state
+  const [showFollowUp, setShowFollowUp] = useState(false);
   const [followUp, setFollowUp] = useState("");
   const [manualInput, setManualInput] = useState("");
-  const [busyFollowUp, setBusyFollowUp] = useState(false);
+  const [busyExplain, setBusyExplain] = useState(false);
 
-  // Editable Save Card drawer
+  // Save Drawer state (Figma Popup Flow / 06)
   const [saveOpen, setSaveOpen] = useState(false);
   const [draft, setDraft] = useState<NewFlashcard | null>(null);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
@@ -35,38 +45,63 @@ export function PopupView() {
 
   useEffect(() => {
     let active = true;
-    clairApi.getLatestLookup().then((initial) => {
-      if (active) {
-        setSnapshot(initial);
-      }
-    });
+    void clairApi
+      .getLatestLookup()
+      .then((initial) => {
+        if (active) setSnapshot(initial);
+      })
+      .catch(() => {});
 
-    const unlistenPromise = clairApi.onLookupUpdated((next) => {
-      setSnapshot(next);
-      setSaveOpen(false);
-      setSaveStatus("idle");
-      setSaveError(null);
-      setFollowUp("");
-    });
+    void clairApi
+      .getSettings()
+      .then((s) => {
+        if (active && s.hotkey) setHotkey(s.hotkey);
+      })
+      .catch(() => {});
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        void clairApi.hidePopup();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
+    const unlistenPromise = clairApi
+      .onLookupUpdated((next) => {
+        setSnapshot(next);
+        setSaveOpen(false);
+        setSaveStatus("idle");
+        setSaveError(null);
+        setShowFollowUp(false);
+        setFollowUp("");
+        setExpanded(false);
+        void clairApi.resizePopup(COMPACT_HEIGHT).catch(() => {});
+      })
+      .catch(() => () => {});
 
     return () => {
       active = false;
-      window.removeEventListener("keydown", onKeyDown);
       void unlistenPromise.then((unlisten) => unlisten());
     };
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (saveOpen) {
+          setSaveOpen(false);
+        } else {
+          void clairApi.hidePopup();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [saveOpen]);
 
   const togglePin = async () => {
     const next = !pinned;
     setPinned(next);
     await clairApi.setPopupPinned(next);
+  };
+
+  const toggleExpand = async () => {
+    const next = !expanded;
+    setExpanded(next);
+    await clairApi.resizePopup(next ? EXPANDED_HEIGHT : COMPACT_HEIGHT).catch(() => {});
   };
 
   const runExplain = async (opts: {
@@ -76,12 +111,24 @@ export function PopupView() {
     previousExplanation?: LookupResult["explanation"] | null;
     forceRefresh?: boolean;
   }) => {
-    setBusyFollowUp(true);
+    setBusyExplain(true);
     setSaveError(null);
+    setSnapshot({
+      status: "loading",
+      phrase: opts.phrase,
+      sourceLang: "fr",
+      targetLang: "en",
+    });
     try {
       const result = await clairApi.explainText(opts);
       setSnapshot({ status: "ready", result });
       setFollowUp("");
+      setManualInput("");
+      if (opts.followUpQuestion) {
+        setShowFollowUp(false);
+        setExpanded(true);
+        void clairApi.resizePopup(EXPANDED_HEIGHT).catch(() => {});
+      }
     } catch (err) {
       setSnapshot({
         status: "error",
@@ -89,7 +136,7 @@ export function PopupView() {
         error: parseCommandError(err),
       });
     } finally {
-      setBusyFollowUp(false);
+      setBusyExplain(false);
     }
   };
 
@@ -100,7 +147,7 @@ export function PopupView() {
       source_lang: result.sourceLang,
       target_lang: result.targetLang,
       phrase: result.phrase,
-      context_sentence: result.context ?? (extraContext.trim() || null),
+      context_sentence: result.context,
       meaning: result.explanation.meaning,
       literal_translation: result.explanation.literal_translation,
       register: result.explanation.register,
@@ -112,12 +159,18 @@ export function PopupView() {
     setSaveOpen(true);
   };
 
-  const handleSaveCard = async () => {
-    if (!draft) return;
+  const handleSaveCard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft || saveStatus === "saving") return;
     setSaveStatus("saving");
     setSaveError(null);
     try {
-      const saved = await clairApi.saveFlashcard(draft);
+      const saved = await clairApi.saveFlashcard({
+        ...draft,
+        phrase: draft.phrase.trim(),
+        meaning: draft.meaning.trim(),
+        context_sentence: draft.context_sentence?.trim() || null,
+      });
       setSaveStatus("saved");
       setSaveOpen(false);
       if (snapshot.status === "ready") {
@@ -133,100 +186,112 @@ export function PopupView() {
   };
 
   const activeResult = snapshot.status === "ready" ? snapshot.result : null;
+  const hasExpandableDetails = Boolean(
+    activeResult &&
+      (activeResult.explanation.grammar_notes.length > 0 ||
+        activeResult.explanation.idioms.some((i) => Boolean(i.literal)) ||
+        activeResult.explanation.idioms.length > 1 ||
+        activeResult.explanation.examples.length > 1),
+  );
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50 shadow-2xl dark:border-slate-700/80 dark:bg-slate-950">
-      {/* Draggable Borderless Header */}
+    <div className="flex h-screen flex-col overflow-hidden bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)]">
+      {/* Draggable Borderless Header (Figma PopupHeader) */}
       <header
         data-tauri-drag-region
-        className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white/95 px-3 py-2 select-none dark:border-slate-800 dark:bg-slate-900/95"
+        className="flex shrink-0 items-center justify-between border-b border-[var(--clair-border-subtle)] py-[12px] pr-[14px] pl-[16px] select-none"
       >
-        <div data-tauri-drag-region className="flex items-center gap-2">
-          <span className="flex h-5 w-5 items-center justify-center rounded-md bg-gradient-to-br from-blue-900 to-indigo-600 text-[11px] font-bold text-amber-300 shadow-sm">
-            C
-          </span>
-          <span className="text-xs font-semibold tracking-tight text-slate-800 dark:text-slate-100">
-            Clair
-          </span>
+        <div data-tauri-drag-region className="flex items-center gap-[8px]">
+          <BrandLogoLockup variant="compact" />
+          {snapshot.status === "idle" && (
+            <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+              {hotkey}
+            </span>
+          )}
+          {snapshot.status === "loading" && (
+            <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+              Detecting…
+            </span>
+          )}
           {activeResult && (
-            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-              {activeResult.sourceLang} → {activeResult.targetLang}
-            </span>
-          )}
-          {activeResult?.fromCache && (
-            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
-              Cached
-            </span>
-          )}
-          {!activeResult?.fromCache && activeResult?.providerUsed && (
-            <span
-              title={`Answered by ${activeResult.providerUsed}`}
-              className="max-w-[130px] truncate rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[9px] font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300"
-            >
-              {activeResult.providerUsed}
-            </span>
+            <>
+              <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+                {activeResult.sourceLang.toUpperCase()}
+              </span>
+              {!saveOpen && (
+                <span
+                  title={
+                    activeResult.fromCache
+                      ? "Served instantly from local cache"
+                      : activeResult.providerUsed
+                        ? `Answered by ${activeResult.providerUsed}`
+                        : "Live explanation"
+                  }
+                  className="size-[6px] shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: activeResult.fromCache
+                      ? "var(--clair-text-emerald)"
+                      : "var(--clair-bg-brand-solid)",
+                  }}
+                />
+              )}
+            </>
           )}
         </div>
 
-        <div className="flex items-center gap-1">
-          {activeResult && (
-            <button
-              type="button"
-              onClick={() =>
-                void runExplain({
-                  phrase: activeResult.phrase,
-                  context: extraContext.trim() || activeResult.context,
-                  forceRefresh: true,
-                })
-              }
-              disabled={busyFollowUp}
-              title="Refresh explanation from Gemini"
-              className="rounded p-1 text-slate-500 transition hover:bg-slate-100 hover:text-indigo-600 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${busyFollowUp ? "animate-spin" : ""}`} />
-            </button>
-          )}
+        <div className="flex items-center gap-[4px]">
           <button
             type="button"
             onClick={() => void togglePin()}
-            title={pinned ? "Unpin popup (dismiss on click away)" : "Pin popup on top"}
-            className={`rounded p-1 transition hover:bg-slate-100 dark:hover:bg-slate-800 ${
-              pinned ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"
+            title={pinned ? "Unpin popup" : "Pin popup on top"}
+            aria-label={pinned ? "Unpin popup" : "Pin popup"}
+            className={`inline-flex size-[26px] items-center justify-center rounded-[8px] transition-colors ${
+              pinned
+                ? "bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)]"
+                : "text-[var(--clair-text-muted)] hover:bg-[var(--clair-bg-subtle)] hover:text-[var(--clair-text-primary)]"
             }`}
           >
-            {pinned ? <Pin className="h-3.5 w-3.5" /> : <PinOff className="h-3.5 w-3.5" />}
+            {pinned ? <Pin className="size-[14px]" /> : <PinOff className="size-[14px]" />}
           </button>
           <button
             type="button"
             onClick={() => void clairApi.openCompanionWindow()}
-            title="Open Clair Studio (Review & Settings)"
-            className="rounded p-1 text-slate-500 transition hover:bg-slate-100 hover:text-indigo-600 dark:text-slate-400 dark:hover:bg-slate-800"
+            title="Open Clair Studio"
+            aria-label="Open Clair Studio"
+            className="inline-flex size-[26px] items-center justify-center rounded-[8px] text-[var(--clair-text-muted)] transition-colors hover:bg-[var(--clair-bg-subtle)] hover:text-[var(--clair-text-primary)]"
           >
-            <ExternalLink className="h-3.5 w-3.5" />
+            <ExternalLink className="size-[14px]" />
           </button>
           <button
             type="button"
             onClick={() => void clairApi.hidePopup()}
             title="Close (Esc)"
-            className="rounded p-1 text-slate-500 transition hover:bg-rose-50 hover:text-rose-600 dark:text-slate-400 dark:hover:bg-rose-950/60"
+            aria-label="Close popup"
+            className="inline-flex size-[26px] items-center justify-center rounded-[8px] text-[var(--clair-text-muted)] transition-colors hover:bg-[var(--clair-bg-rose-soft)] hover:text-[var(--clair-text-rose)]"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="size-[14px]" />
           </button>
         </div>
       </header>
 
-      {/* Main Scrollable Content */}
-      <main className="flex-1 overflow-y-auto p-3.5">
+      {/* Main Scrollable Body */}
+      <main className="flex flex-1 flex-col overflow-y-auto px-[20px] py-[16px]">
+        {/* STATE 1: IDLE (Figma Popup Flow / 01) */}
         {snapshot.status === "idle" && (
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-              Highlight French text anywhere and press your hotkey
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Or test a phrase right here:
-            </p>
+          <div className="flex flex-1 flex-col items-center justify-center gap-[14px] text-center">
+            <div className="flex size-[56px] items-center justify-center rounded-[16px] bg-[var(--clair-bg-brand-soft)]">
+              <BrandAppIcon size={32} />
+            </div>
+            <div className="flex flex-col gap-[4px]">
+              <h2 className="text-[15px] font-semibold leading-[21px] tracking-[-0.15px] text-[var(--clair-text-primary)]">
+                Highlight text anywhere
+              </h2>
+              <p className="max-w-[260px] text-[12px] leading-[18px] text-[var(--clair-text-muted)]">
+                Press <strong className="font-semibold text-[var(--clair-text-secondary)]">{hotkey}</strong> to decode idioms &amp; nuance, or type a phrase below.
+              </p>
+            </div>
             <form
-              className="flex w-full max-w-xs gap-1.5"
+              className="flex w-full items-center gap-[8px] pt-[6px]"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (manualInput.trim()) {
@@ -236,15 +301,16 @@ export function PopupView() {
             >
               <input
                 type="text"
+                autoFocus
                 value={manualInput}
                 onChange={(e) => setManualInput(e.target.value)}
-                placeholder="e.g. poser un lapin"
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900"
+                placeholder="e.g. Il m’a posé un lapin…"
+                className="h-[38px] min-w-0 flex-1 rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
               />
               <button
                 type="submit"
-                disabled={busyFollowUp}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                disabled={busyExplain || !manualInput.trim()}
+                className="inline-flex h-[38px] shrink-0 items-center justify-center rounded-[8px] bg-[var(--clair-bg-brand-solid)] px-[14px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)] disabled:opacity-50"
               >
                 Explain
               </button>
@@ -252,54 +318,56 @@ export function PopupView() {
           </div>
         )}
 
+        {/* STATE 2: LOADING (Figma Popup Flow / 02) */}
         {snapshot.status === "loading" && (
-          <div className="space-y-3">
-            <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+          <div className="flex flex-col gap-[14px]">
+            <p className="break-words text-[19px] font-semibold leading-[25px] tracking-[-0.2px] text-[var(--clair-text-primary)]">
               “{snapshot.phrase}”
-            </div>
-            <div className="animate-pulse space-y-2.5">
-              <div className="h-14 rounded-xl bg-indigo-100/70 dark:bg-indigo-950/50" />
-              <div className="h-4 w-1/3 rounded bg-slate-200 dark:bg-slate-800" />
-              <div className="h-12 rounded-lg bg-slate-200/80 dark:bg-slate-800/80" />
-              <div className="h-4 w-1/2 rounded bg-slate-200 dark:bg-slate-800" />
-              <div className="h-10 rounded-lg bg-slate-200/70 dark:bg-slate-800/70" />
+            </p>
+            <div className="flex animate-pulse flex-col gap-[14px]">
+              <div className="h-[52px] w-full rounded-[8px] bg-[var(--clair-bg-brand-soft)]" />
+              <div className="h-[12px] w-[149px] rounded-[8px] bg-[var(--clair-bg-subtle)]" />
+              <div className="h-[38px] w-full rounded-[8px] bg-[var(--clair-bg-subtle)]" />
+              <div className="h-[12px] w-[205px] rounded-[8px] bg-[var(--clair-bg-subtle)]" />
+              <div className="h-[34px] w-[85%] rounded-[8px] bg-[var(--clair-bg-subtle)]" />
             </div>
           </div>
         )}
 
+        {/* ERROR STATE */}
         {snapshot.status === "error" && (
-          <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 dark:border-rose-900/70 dark:bg-rose-950/40">
-            <div className="flex items-start gap-2 text-rose-700 dark:text-rose-300">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <div className="space-y-1 text-xs">
+          <div className="flex flex-col gap-[14px] rounded-[12px] border border-[var(--clair-border-rose)] bg-[var(--clair-bg-rose-soft)] p-[16px]">
+            <div className="flex items-start gap-[10px] text-[var(--clair-text-rose)]">
+              <AlertCircle className="mt-[2px] size-[16px] shrink-0" />
+              <div className="flex flex-col gap-[4px] text-[12px] leading-[18px]">
                 <p className="font-semibold">
                   {snapshot.error.code === "ai_auth_missing" ||
                   snapshot.error.code === "ai_auth_invalid"
-                    ? "Gemini API key required"
+                    ? "API key required"
                     : snapshot.error.code === "ai_rate_limited"
-                      ? "Gemini rate limit reached"
+                      ? "Rate limit reached"
                       : snapshot.error.code === "empty_selection"
                         ? "No highlighted text detected"
                         : "Could not explain selection"}
                 </p>
-                <p className="leading-relaxed opacity-90">{snapshot.error.message}</p>
+                <p className="text-[var(--clair-text-primary)]">{snapshot.error.message}</p>
                 {snapshot.error.retryAfterSecs && (
                   <p className="font-medium">
-                    Try again in ~{snapshot.error.retryAfterSecs} seconds.
+                    Try again in ~{snapshot.error.retryAfterSecs}s.
                   </p>
                 )}
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-[8px]">
               {(snapshot.error.code === "ai_auth_missing" ||
                 snapshot.error.code === "ai_auth_invalid") && (
                 <button
                   type="button"
-                  onClick={() => void clairApi.openCompanionWindow()}
-                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                  onClick={() => void clairApi.openCompanionTab("settings")}
+                  className="rounded-[8px] bg-[var(--clair-bg-brand-solid)] px-[12px] py-[6px] text-[12px] font-semibold text-[var(--clair-text-on-brand)] hover:bg-[var(--clair-bg-brand-hover)]"
                 >
-                  Open Settings to Add Key
+                  Open Settings
                 </button>
               )}
               {snapshot.phrase && (
@@ -308,7 +376,7 @@ export function PopupView() {
                   onClick={() =>
                     void runExplain({ phrase: snapshot.phrase!, forceRefresh: true })
                   }
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  className="rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] py-[6px] text-[12px] font-semibold text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
                 >
                   Retry
                 </button>
@@ -317,7 +385,7 @@ export function PopupView() {
 
             {snapshot.error.code === "empty_selection" && (
               <form
-                className="flex gap-1.5 pt-1"
+                className="flex gap-[8px] pt-[2px]"
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (manualInput.trim()) {
@@ -327,15 +395,16 @@ export function PopupView() {
               >
                 <input
                   type="text"
+                  autoFocus
                   value={manualInput}
                   onChange={(e) => setManualInput(e.target.value)}
-                  placeholder="Type or paste a French phrase…"
-                  className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900"
+                  placeholder="Type or paste a phrase…"
+                  className="h-[36px] min-w-0 flex-1 rounded-[10px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[10px] text-[12px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
                 />
                 <button
                   type="submit"
-                  disabled={busyFollowUp}
-                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  disabled={busyExplain}
+                  className="rounded-[8px] bg-[var(--clair-bg-brand-solid)] px-[12px] text-[12px] font-semibold text-[var(--clair-text-on-brand)] hover:bg-[var(--clair-bg-brand-hover)] disabled:opacity-50"
                 >
                   Explain
                 </button>
@@ -344,163 +413,190 @@ export function PopupView() {
           </div>
         )}
 
-        {activeResult && (
-          <div className="space-y-4">
+        {/* STATE 6: SAVE TO DECK DRAWER (Figma Popup Flow / 06) */}
+        {activeResult && saveOpen && draft && (
+          <form onSubmit={handleSaveCard} className="flex flex-col gap-[14px]">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[15px] font-semibold leading-[21px] tracking-[-0.15px] text-[var(--clair-text-primary)]">
+                Save to Deck
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSaveOpen(false)}
+                className="text-[11px] font-semibold leading-[14px] tracking-[0.2px] text-[var(--clair-text-muted)] transition-colors hover:text-[var(--clair-text-primary)]"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <label className="flex flex-col gap-[4px]">
+              <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
+                Phrase
+              </span>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={draft.phrase}
+                onChange={(e) => setDraft({ ...draft, phrase: e.target.value })}
+                className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+              />
+            </label>
+
+            <label className="flex flex-col gap-[4px]">
+              <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
+                Meaning
+              </span>
+              <input
+                type="text"
+                required
+                value={draft.meaning}
+                onChange={(e) => setDraft({ ...draft, meaning: e.target.value })}
+                className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+              />
+            </label>
+
+            <label className="flex flex-col gap-[4px]">
+              <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
+                Context
+              </span>
+              <input
+                type="text"
+                value={draft.context_sentence ?? ""}
+                onChange={(e) =>
+                  setDraft({ ...draft, context_sentence: e.target.value || null })
+                }
+                placeholder="Surrounding sentence from conversation…"
+                className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+              />
+            </label>
+
+            {saveError && (
+              <p className="text-[12px] font-medium text-[var(--clair-text-rose)]">
+                {saveError.code === "duplicate_card"
+                  ? "This phrase is already in your deck."
+                  : saveError.message}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={saveStatus === "saving"}
+              className="mt-[2px] inline-flex w-full items-center justify-center gap-[6px] rounded-[8px] bg-[var(--clair-bg-brand-solid)] px-[12px] py-[8px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)] disabled:opacity-50"
+            >
+              <BookmarkPlus className="size-[13px]" />
+              {saveStatus === "saving" ? "Saving…" : "Save to Deck"}
+            </button>
+          </form>
+        )}
+
+        {/* STATES 3, 4, 7, 8: READY (Compact / Expanded / Follow-up / Saved) */}
+        {activeResult && !saveOpen && (
+          <div className="flex flex-col gap-[14px]">
             <ExplanationCard
               phrase={activeResult.phrase}
               sourceLang={activeResult.sourceLang}
               explanation={activeResult.explanation}
-              compact
+              density="popup"
+              expanded={expanded}
             />
 
-            {/* Editable Save Card Drawer */}
-            {saveOpen && draft && (
-              <div className="space-y-2.5 rounded-xl border border-indigo-200 bg-white p-3 shadow-sm dark:border-indigo-900 dark:bg-slate-900">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-                    Edit Card Before Saving ({draft.source_lang.toUpperCase()})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSaveOpen(false)}
-                    className="text-xs text-slate-400 hover:text-slate-600"
-                  >
-                    Cancel
-                  </button>
-                </div>
-
-                <label className="block space-y-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                  Front (Phrase)
-                  <input
-                    type="text"
-                    value={draft.phrase}
-                    onChange={(e) => setDraft({ ...draft, phrase: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </label>
-
-                <label className="block space-y-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                  Back (Meaning)
-                  <textarea
-                    rows={2}
-                    value={draft.meaning}
-                    onChange={(e) => setDraft({ ...draft, meaning: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </label>
-
-                <label className="block space-y-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                  Conversation Context (optional)
-                  <input
-                    type="text"
-                    value={draft.context_sentence ?? ""}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        context_sentence: e.target.value || null,
-                      })
-                    }
-                    placeholder="Surrounding sentence from the conversation"
-                    className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </label>
-
-                {saveError && (
-                  <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
-                    {saveError.code === "duplicate_card"
-                      ? "You already saved this phrase in your deck!"
-                      : saveError.message}
-                  </p>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => void handleSaveCard()}
-                  disabled={saveStatus === "saving"}
-                  className="w-full rounded-lg bg-indigo-600 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  {saveStatus === "saving" ? "Saving…" : "Save to Flashcard Deck"}
-                </button>
-              </div>
-            )}
-
-            {/* Collapsible Context & Follow-up Question Input */}
-            {showContextBar && (
+            {/* State 7: Inline Ask Follow-up Bar (Figma Popup Flow / 07) */}
+            {showFollowUp ? (
               <form
-                className="space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900"
+                className="flex items-center gap-[8px]"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!followUp.trim() && !extraContext.trim()) return;
+                  if (!followUp.trim()) return;
                   void runExplain({
                     phrase: activeResult.phrase,
-                    context: extraContext.trim() || activeResult.context,
-                    followUpQuestion: followUp.trim() || null,
+                    context: activeResult.context,
+                    followUpQuestion: followUp.trim(),
                     previousExplanation: activeResult.explanation,
                   });
                 }}
               >
                 <input
                   type="text"
-                  value={extraContext}
-                  onChange={(e) => setExtraContext(e.target.value)}
-                  placeholder="Optional: paste surrounding conversation context…"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+                  autoFocus
+                  value={followUp}
+                  onChange={(e) => setFollowUp(e.target.value)}
+                  placeholder="Why 'posé' instead of 'mis'?"
+                  className="h-[38px] min-w-0 flex-1 rounded-[12px] border-[1.5px] border-[var(--clair-border-brand-focus)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:outline-none"
                 />
-                <div className="flex gap-1.5">
-                  <input
-                    type="text"
-                    value={followUp}
-                    onChange={(e) => setFollowUp(e.target.value)}
-                    placeholder="Ask a follow-up (e.g. Why 'en' instead of 'y'?)"
-                    className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-                  />
-                  <button
-                    type="submit"
-                    disabled={busyFollowUp}
-                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="submit"
+                  disabled={busyExplain || !followUp.trim()}
+                  aria-label="Send follow-up question"
+                  className="inline-flex size-[38px] shrink-0 items-center justify-center rounded-[8px] bg-[var(--clair-bg-brand-solid)] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)] disabled:opacity-50"
+                >
+                  <Send className="size-[14px]" />
+                </button>
               </form>
+            ) : (
+              hasExpandableDetails && (
+                <button
+                  type="button"
+                  onClick={() => void toggleExpand()}
+                  className={`flex w-full items-center justify-between rounded-[8px] px-[12px] py-[8px] transition-colors ${
+                    expanded
+                      ? "bg-[var(--clair-bg-subtle)] text-[var(--clair-text-secondary)] hover:bg-[var(--clair-bg-subtle-hover)]"
+                      : "border border-[var(--clair-border-brand)] bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)] hover:bg-[var(--clair-bg-brand-soft-hover)]"
+                  }`}
+                >
+                  <span className="flex items-center gap-[6px]">
+                    {!expanded && (
+                      <Sparkles className="size-[13px] text-[var(--clair-bg-saffron-solid)]" />
+                    )}
+                    <span className="text-[11px] font-semibold leading-[14px] tracking-[0.2px]">
+                      {expanded ? "Show less" : "Expand grammar & nuances"}
+                    </span>
+                  </span>
+                  {expanded ? (
+                    <ChevronUp className="size-[14px]" />
+                  ) : (
+                    <ChevronDown className="size-[14px]" />
+                  )}
+                </button>
+              )
             )}
           </div>
         )}
       </main>
 
-      {/* Footer Action Bar */}
-      {activeResult && (
-        <footer className="flex shrink-0 items-center justify-between border-t border-slate-200 bg-white/95 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/95">
+      {/* Footer Action Bar (Figma PopupFooter — hidden during Save Drawer) */}
+      {activeResult && !saveOpen && (
+        <footer className="flex shrink-0 items-center justify-between border-t border-[var(--clair-border-subtle)] bg-[var(--clair-bg-canvas)] px-[14px] py-[10px]">
           <button
             type="button"
-            onClick={() => setShowContextBar((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-              showContextBar
-                ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
-                : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            onClick={() => setShowFollowUp((prev) => !prev)}
+            className={`inline-flex items-center gap-[6px] rounded-[8px] px-[10px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors ${
+              showFollowUp
+                ? "bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)]"
+                : "text-[var(--clair-text-secondary)] hover:bg-[var(--clair-bg-subtle)] hover:text-[var(--clair-text-primary)]"
             }`}
           >
-            <MessageSquarePlus className="h-3.5 w-3.5" />
-            Context / Ask
+            <MessageSquarePlus className="size-[13px]" />
+            Ask follow-up
           </button>
 
           {activeResult.existingCardId ? (
             <button
               type="button"
-              onClick={() => void clairApi.openCompanionWindow()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
+              onClick={() => void clairApi.openCompanionTab("deck")}
+              className="inline-flex items-center gap-[6px] rounded-[8px] bg-[var(--clair-bg-emerald-soft)] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-emerald)] transition hover:brightness-95 dark:hover:brightness-110"
             >
-              <BookmarkCheck className="h-3.5 w-3.5" />
-              Saved in Deck
+              <BookmarkCheck className="size-[13px]" />
+              Saved
             </button>
           ) : (
             <button
               type="button"
               onClick={() => openSaveDrawer(activeResult)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+              className="inline-flex items-center gap-[6px] rounded-[8px] bg-[var(--clair-bg-brand-solid)] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)]"
             >
-              <BookmarkPlus className="h-3.5 w-3.5" />
-              Save Card
+              <BookmarkPlus className="size-[13px]" />
+              Save card
             </button>
           )}
         </footer>

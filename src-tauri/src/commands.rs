@@ -9,7 +9,10 @@ use clair_core::{
 use clair_platform_win::{GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET};
 use clair_storage_sqlite::export::{export_anki_csv, export_json};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, Url, WebviewUrl,
+    WebviewWindowBuilder,
+};
 use tauri_plugin_autostart::ManagerExt as _;
 use tracing::info;
 
@@ -110,9 +113,80 @@ pub fn hide_companion_window(app: AppHandle) {
     }
 }
 
+pub const EVENT_NAVIGATE_TAB: &str = "clair://navigate-tab";
+pub const EVENT_CARDS_CHANGED: &str = "clair://cards-changed";
+pub const EVENT_THEME_CHANGED: &str = "clair://theme-changed";
+
 #[tauri::command]
 pub fn open_companion_window(app: AppHandle) {
     show_companion_window(&app);
+}
+
+#[tauri::command]
+pub fn open_companion_tab(app: AppHandle, tab: String) {
+    show_companion_window(&app);
+    let normalized = match tab.trim().to_ascii_lowercase().as_str() {
+        "deck" => "deck",
+        "history" => "history",
+        "settings" => "settings",
+        _ => "review",
+    };
+    let _ = app.emit_to("main", EVENT_NAVIGATE_TAB, normalized);
+}
+
+#[tauri::command]
+pub fn open_popup_window(app: AppHandle, state: State<'_, AppState>) {
+    if matches!(state.get_latest_lookup(), LookupSnapshot::Error { .. }) {
+        hotkey::publish_lookup(&app, &LookupSnapshot::Idle);
+    }
+    if let Some(popup) = app.get_webview_window("popup") {
+        let _ = popup.center();
+        let _ = popup.show();
+        let _ = popup.set_focus();
+    }
+}
+
+#[tauri::command]
+pub fn resize_popup(app: AppHandle, height: f64) {
+    let Some(popup) = app.get_webview_window("popup") else {
+        return;
+    };
+    let clamped_height = height.clamp(420.0, 740.0);
+    let scale = popup.scale_factor().unwrap_or(1.0);
+    let current_width = popup
+        .inner_size()
+        .map_or(412.0, |sz| f64::from(sz.width) / scale)
+        .clamp(360.0, 560.0);
+
+    let _ = popup.set_size(LogicalSize::new(current_width, clamped_height));
+
+    // Keep popup inside current monitor vertical bounds after expanding.
+    if let (Ok(pos), Ok(size), Ok(Some(monitor))) = (
+        popup.outer_position(),
+        popup.outer_size(),
+        popup.current_monitor(),
+    ) {
+        let m_pos = monitor.position();
+        let m_size = monitor.size();
+        let max_y = m_pos.y + i32::try_from(m_size.height).unwrap_or(1080)
+            - i32::try_from(size.height).unwrap_or(670)
+            - 12;
+        let min_y = m_pos.y + 12;
+        let clamped_y = pos.y.clamp(min_y, max_y.max(min_y));
+        if clamped_y != pos.y {
+            let _ = popup.set_position(PhysicalPosition::new(pos.x, clamped_y));
+        }
+    }
+}
+
+#[tauri::command]
+pub fn broadcast_theme(app: AppHandle, theme: String) {
+    let normalized = if theme.eq_ignore_ascii_case("dark") {
+        "dark"
+    } else {
+        "light"
+    };
+    let _ = app.emit(EVENT_THEME_CHANGED, normalized);
 }
 
 #[tauri::command]
@@ -188,18 +262,22 @@ pub fn save_flashcard(
         .insert_card(&card)
         .map_err(CommandError::from)?;
     refresh_tray_due_count(&app);
+    let _ = app.emit(EVENT_CARDS_CHANGED, ());
     Ok(card)
 }
 
 #[tauri::command]
 pub fn update_flashcard(
+    app: AppHandle,
     state: State<'_, AppState>,
     update: UpdateFlashcard,
 ) -> Result<Flashcard, CommandError> {
-    state
+    let updated = state
         .storage
         .update_card(&update, Utc::now())
-        .map_err(CommandError::from)
+        .map_err(CommandError::from)?;
+    let _ = app.emit(EVENT_CARDS_CHANGED, ());
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -211,6 +289,7 @@ pub fn delete_flashcard(
     let id = CardId::parse(&card_id).map_err(CommandError::from)?;
     state.storage.delete_card(id).map_err(CommandError::from)?;
     refresh_tray_due_count(&app);
+    let _ = app.emit(EVENT_CARDS_CHANGED, ());
     Ok(())
 }
 
@@ -289,6 +368,7 @@ pub fn submit_review(
         .map_err(CommandError::from)?;
 
     refresh_tray_due_count(&app);
+    let _ = app.emit(EVENT_CARDS_CHANGED, ());
 
     state
         .storage

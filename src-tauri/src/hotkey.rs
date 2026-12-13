@@ -183,8 +183,8 @@ pub fn show_popup_near<R: Runtime>(app: &AppHandle<R>, cursor: Option<(i32, i32)
 
 fn position_window_near_cursor<R: Runtime>(popup: &WebviewWindow<R>, cx: i32, cy: i32) {
     let size = popup.outer_size().ok();
-    let popup_w = size.map_or(440, |s| i32::try_from(s.width).unwrap_or(440));
-    let popup_h = size.map_or(480, |s| i32::try_from(s.height).unwrap_or(480));
+    let popup_w = size.map_or(412, |s| i32::try_from(s.width).unwrap_or(412));
+    let popup_h = size.map_or(500, |s| i32::try_from(s.height).unwrap_or(500));
 
     let active_monitor = popup
         .available_monitors()

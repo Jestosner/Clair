@@ -5,20 +5,16 @@ import { pronunciation, type PlaybackResult } from "../lib/pronunciation";
 import type { Register } from "../types/clair";
 
 const REGISTER_STYLES: Record<Register, string> = {
-  formal:
-    "bg-indigo-100 text-indigo-800 border-indigo-200 dark:bg-indigo-950/80 dark:text-indigo-200 dark:border-indigo-800",
-  neutral:
-    "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
-  casual:
-    "bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800",
-  slang:
-    "bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/70 dark:text-rose-200 dark:border-rose-800",
+  formal: "bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-primary)]",
+  neutral: "bg-[var(--clair-bg-subtle)] text-[var(--clair-text-primary)]",
+  casual: "bg-[var(--clair-bg-saffron-soft)] text-[var(--clair-text-primary)]",
+  slang: "bg-[var(--clair-bg-rose-soft)] text-[var(--clair-text-primary)]",
 };
 
 export function RegisterBadge({ register }: { register: Register }) {
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize tracking-wide ${REGISTER_STYLES[register]}`}
+      className={`inline-flex shrink-0 items-center rounded-full px-[8px] py-[2px] text-[11px] font-semibold leading-[14px] capitalize tracking-[0.2px] ${REGISTER_STYLES[register]}`}
     >
       {register}
     </span>
@@ -28,11 +24,11 @@ export function RegisterBadge({ register }: { register: Register }) {
 export function SpeakButton({
   text,
   lang,
-  compact = false,
+  size = "md",
 }: {
   text: string;
   lang: string;
-  compact?: boolean;
+  size?: "sm" | "md" | "lg";
 }) {
   const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
   const [lastPlayback, setLastPlayback] = useState<PlaybackResult | null>(null);
@@ -41,7 +37,8 @@ export function SpeakButton({
     return null;
   }
 
-  const handleClick = async () => {
+  const handleClick = async (event: React.MouseEvent) => {
+    event.stopPropagation();
     if (state !== "idle") {
       pronunciation.stop();
       setState("idle");
@@ -61,36 +58,29 @@ export function SpeakButton({
     }
   };
 
-  const badgeLabel =
-    lastPlayback?.origin === "wikimedia_human"
-      ? "Human"
-      : lastPlayback?.origin === "piper_neural"
-        ? "Neural"
-        : null;
-
   const tooltip = lastPlayback
     ? `${lastPlayback.attribution}${lastPlayback.fromCache ? " (cached)" : ""}`
     : "Listen (native human recording → local neural → system voice)";
 
+  const dimClass =
+    size === "lg" ? "size-[30px]" : size === "sm" ? "size-[26px]" : "size-[28px]";
+
   return (
     <button
       type="button"
-      onClick={() => void handleClick()}
+      onClick={(e) => void handleClick(e)}
       title={tooltip}
-      className={`inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white text-slate-600 transition hover:border-indigo-300 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500 dark:hover:text-indigo-300 ${
-        compact ? "px-1.5 py-1 text-[10px]" : "px-2 py-1 text-xs font-medium"
-      } ${state !== "idle" ? "border-indigo-400 text-indigo-600 dark:text-indigo-300" : ""}`}
+      aria-label="Play pronunciation"
+      className={`inline-flex shrink-0 items-center justify-center rounded-[8px] transition-colors ${dimClass} ${
+        state !== "idle"
+          ? "bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)]"
+          : "bg-[var(--clair-bg-subtle)] text-[var(--clair-text-secondary)] hover:bg-[var(--clair-bg-subtle-hover)] hover:text-[var(--clair-text-primary)]"
+      }`}
     >
       {state === "loading" ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        <Loader2 className="size-[14px] animate-spin" />
       ) : (
-        <Volume2 className="h-3.5 w-3.5" />
-      )}
-      {!compact && <span>{state !== "idle" ? "Playing…" : "Listen"}</span>}
-      {badgeLabel && (
-        <span className="rounded bg-emerald-100 px-1 py-0.2 text-[9px] font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-          {badgeLabel}
-        </span>
+        <Volume2 className="size-[14px]" />
       )}
     </button>
   );

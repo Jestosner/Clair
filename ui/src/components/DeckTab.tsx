@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { Pencil, Search, Trash2, X } from "lucide-react";
+import { ChevronDown, Pencil, Search, Trash2, X } from "lucide-react";
 
 import { clairApi, parseCommandError } from "../lib/api";
 import type { Flashcard, Register } from "../types/clair";
 import { LANGUAGE_OPTIONS } from "../types/clair";
 import { RegisterBadge, SpeakButton } from "./RegisterBadge";
 
-export function DeckTab() {
+export function DeckTab({ onCardsChanged }: { onCardsChanged: () => void }) {
   const [cards, setCards] = useState<Flashcard[]>([]);
   const [search, setSearch] = useState("");
   const [langFilter, setLangFilter] = useState("");
   const [editing, setEditing] = useState<Flashcard | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadCards = useCallback(async () => {
@@ -26,14 +27,37 @@ export function DeckTab() {
   useEffect(() => {
     const timer = setTimeout(() => {
       void loadCards();
-    }, 150);
+    }, 140);
     return () => clearTimeout(timer);
   }, [loadCards]);
+
+  useEffect(() => {
+    const unlistenPromise = clairApi
+      .onCardsChanged(() => {
+        void loadCards();
+      })
+      .catch(() => () => {});
+    return () => {
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, [loadCards]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setEditing(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editing]);
 
   const handleDelete = async (card: Flashcard) => {
     try {
       await clairApi.deleteFlashcard(card.id);
       await loadCards();
+      onCardsChanged();
     } catch (err) {
       setError(parseCommandError(err).message);
     }
@@ -41,159 +65,196 @@ export function DeckTab() {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing) return;
+    if (!editing || saving) return;
+    setSaving(true);
     try {
       await clairApi.updateFlashcard({
         id: editing.id,
-        phrase: editing.phrase,
+        phrase: editing.phrase.trim(),
         context_sentence: editing.context_sentence,
-        meaning: editing.meaning,
-        literal_translation: editing.literal_translation,
+        meaning: editing.meaning.trim(),
+        literal_translation: editing.literal_translation?.trim() || null,
         register: editing.register,
         notes: editing.notes,
         example: editing.example,
       });
       setEditing(null);
       await loadCards();
+      onCardsChanged();
     } catch (err) {
       setError(parseCommandError(err).message);
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+    <div className="flex flex-col gap-[22px] px-[40px] pt-[30px] pb-[28px]">
+      {/* Page Header */}
+      <div className="flex items-center justify-between">
+        <h1 className="text-[22px] font-bold leading-[28px] tracking-[-0.4px] text-[var(--clair-text-primary)]">
+          Deck
+        </h1>
+        <span className="text-[12px] leading-[18px] text-[var(--clair-text-muted)]">
+          {cards.length} {cards.length === 1 ? "card" : "cards"}
+        </span>
+      </div>
+
+      {/* Search + Language Filter */}
+      <div className="flex items-center gap-[10px]">
+        <div className="flex h-[38px] flex-1 items-center gap-[8px] rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] transition-colors focus-within:border-[1.5px] focus-within:border-[var(--clair-border-brand-focus)]">
+          <Search className="size-[15px] shrink-0 text-[var(--clair-text-muted)]" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search saved phrases, meanings, or notes…"
-            className="w-full rounded-xl border border-slate-200 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500 dark:border-slate-800 dark:bg-slate-900"
+            placeholder="Search phrases or meanings…"
+            className="w-full bg-transparent text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:outline-none"
           />
         </div>
-        <select
-          value={langFilter}
-          onChange={(e) => setLangFilter(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-800 dark:bg-slate-900"
-        >
-          <option value="">All languages</option>
-          {LANGUAGE_OPTIONS.map((opt) => (
-            <option key={opt.code} value={opt.code}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+
+        <div className="relative h-[38px] w-[168px] shrink-0">
+          <select
+            value={langFilter}
+            onChange={(e) => setLangFilter(e.target.value)}
+            aria-label="Filter by language"
+            className="h-full w-full appearance-none rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] pr-[32px] pl-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] transition-colors focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+          >
+            <option value="">All languages</option>
+            {LANGUAGE_OPTIONS.map((opt) => (
+              <option key={opt.code} value={opt.code}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute top-1/2 right-[12px] size-[15px] -translate-y-1/2 text-[var(--clair-text-muted)]" />
+        </div>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
+        <div className="rounded-[12px] border border-[var(--clair-border-rose)] bg-[var(--clair-bg-rose-soft)] px-[14px] py-[10px] text-[12px] text-[var(--clair-text-rose)]">
           {error}
         </div>
       )}
 
+      {/* Deck List Card */}
       {cards.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
-          No flashcards match your filter yet. Save phrases from the Lookup Popup or Playground!
+        <div className="rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[24px] py-[56px] text-center shadow-[var(--clair-shadow-card)]">
+          <p className="text-[13px] leading-[20px] text-[var(--clair-text-secondary)]">
+            {search || langFilter
+              ? "No flashcards match your search."
+              : "No flashcards yet. Highlight an expression and save it from the Lookup Popup."}
+          </p>
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="divide-y divide-[var(--clair-border-subtle)] overflow-hidden rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] shadow-[var(--clair-shadow-card)]">
           {cards.map((card) => (
             <div
               key={card.id}
-              className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-indigo-200 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-indigo-900"
+              onClick={() => setEditing(card)}
+              className="flex cursor-pointer items-center justify-between gap-[16px] px-[20px] py-[16px] transition-colors hover:bg-[var(--clair-bg-canvas)]/55"
             >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      {card.source_lang}
-                    </span>
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      {card.phrase}
-                    </h3>
-                    <RegisterBadge register={card.register} />
-                    <span className="text-[11px] text-slate-400">
-                      {card.srs.state} · {card.srs.reps} reps
-                    </span>
-                  </div>
-                  <p className="text-sm text-slate-700 dark:text-slate-300">{card.meaning}</p>
-                  {card.literal_translation && (
-                    <p className="text-xs italic text-slate-500 dark:text-slate-400">
-                      Lit. “{card.literal_translation}”
-                    </p>
-                  )}
+              <div className="flex min-w-0 flex-1 flex-col gap-[4px]">
+                <div className="flex flex-wrap items-center gap-[8px]">
+                  <h3 className="break-words text-[19px] font-semibold leading-[25px] tracking-[-0.2px] text-[var(--clair-text-primary)]">
+                    {card.phrase}
+                  </h3>
+                  <RegisterBadge register={card.register} />
+                  <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+                    {card.source_lang.toUpperCase()}
+                  </span>
                 </div>
+                <p className="truncate text-[12px] leading-[18px] text-[var(--clair-text-secondary)]">
+                  {card.meaning}
+                </p>
+              </div>
 
-                <div className="flex shrink-0 items-center gap-1">
-                  <SpeakButton text={card.phrase} lang={card.source_lang} compact />
-                  <button
-                    type="button"
-                    onClick={() => setEditing(card)}
-                    title="Edit card"
-                    className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-slate-800"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(card)}
-                    title="Delete card"
-                    className="rounded-md p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+              <div
+                className="flex shrink-0 items-center gap-[6px]"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <SpeakButton text={card.phrase} lang={card.source_lang} size="md" />
+                <button
+                  type="button"
+                  onClick={() => setEditing(card)}
+                  title="Edit card"
+                  aria-label="Edit card"
+                  className="inline-flex size-[28px] items-center justify-center rounded-[8px] bg-[var(--clair-bg-subtle)] text-[var(--clair-text-secondary)] transition-colors hover:bg-[var(--clair-bg-subtle-hover)] hover:text-[var(--clair-text-primary)]"
+                >
+                  <Pencil className="size-[14px]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDelete(card)}
+                  title="Delete card"
+                  aria-label="Delete card"
+                  className="inline-flex size-[28px] items-center justify-center rounded-[8px] bg-[var(--clair-bg-subtle)] text-[var(--clair-text-secondary)] transition-colors hover:bg-[var(--clair-bg-rose-soft)] hover:text-[var(--clair-text-rose)]"
+                >
+                  <Trash2 className="size-[14px]" />
+                </button>
               </div>
             </div>
           ))}
         </div>
       )}
 
-      {/* Edit Modal */}
+      {/* Edit Card Modal (Figma Proto / 05) */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--clair-scrim)] p-[16px]"
+          onClick={() => setEditing(null)}
+        >
           <form
             onSubmit={handleSaveEdit}
-            className="w-full max-w-md space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+            className="flex w-[440px] max-w-full flex-col gap-[16px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] p-[24px] shadow-[var(--clair-shadow-modal)]"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">Edit Flashcard</h3>
+              <h2 className="text-[15px] font-semibold leading-[21px] tracking-[-0.15px] text-[var(--clair-text-primary)]">
+                Edit card
+              </h2>
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Close modal"
+                className="inline-flex size-[28px] items-center justify-center rounded-[8px] text-[var(--clair-text-muted)] transition-colors hover:bg-[var(--clair-bg-subtle)] hover:text-[var(--clair-text-primary)]"
               >
-                <X className="h-4 w-4" />
+                <X className="size-[14px]" />
               </button>
             </div>
 
-            <label className="block space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
-              Phrase
+            <label className="flex flex-col gap-[4px]">
+              <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
+                Phrase
+              </span>
               <input
                 type="text"
                 required
+                autoFocus
                 value={editing.phrase}
                 onChange={(e) => setEditing({ ...editing, phrase: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] transition-colors focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
               />
             </label>
 
-            <label className="block space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
-              Meaning
-              <textarea
-                rows={2}
+            <label className="flex flex-col gap-[4px]">
+              <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
+                Meaning
+              </span>
+              <input
+                type="text"
                 required
                 value={editing.meaning}
                 onChange={(e) => setEditing({ ...editing, meaning: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] transition-colors focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
               />
             </label>
 
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
-                Literal Translation
+            <div className="grid grid-cols-[1fr_120px] gap-[10px]">
+              <label className="flex flex-col gap-[4px]">
+                <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
+                  Literal
+                </span>
                 <input
                   type="text"
                   value={editing.literal_translation ?? ""}
@@ -203,50 +264,47 @@ export function DeckTab() {
                       literal_translation: e.target.value || null,
                     })
                   }
-                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  placeholder="Optional literal gloss"
+                  className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] transition-colors focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
                 />
               </label>
 
-              <label className="block space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
-                Register
-                <select
-                  value={editing.register}
-                  onChange={(e) =>
-                    setEditing({ ...editing, register: e.target.value as Register })
-                  }
-                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                >
-                  <option value="formal">Formal</option>
-                  <option value="neutral">Neutral</option>
-                  <option value="casual">Casual</option>
-                  <option value="slang">Slang</option>
-                </select>
+              <label className="flex flex-col gap-[4px]">
+                <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
+                  Register
+                </span>
+                <div className="relative h-[38px]">
+                  <select
+                    value={editing.register}
+                    onChange={(e) =>
+                      setEditing({ ...editing, register: e.target.value as Register })
+                    }
+                    className="h-full w-full appearance-none rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] pr-[28px] pl-[10px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+                  >
+                    <option value="formal">Formal</option>
+                    <option value="neutral">Neutral</option>
+                    <option value="casual">Casual</option>
+                    <option value="slang">Slang</option>
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute top-1/2 right-[8px] size-[14px] -translate-y-1/2 text-[var(--clair-text-muted)]" />
+                </div>
               </label>
             </div>
 
-            <label className="block space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
-              Notes
-              <textarea
-                rows={2}
-                value={editing.notes ?? ""}
-                onChange={(e) => setEditing({ ...editing, notes: e.target.value || null })}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
-            </label>
-
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex items-center justify-end gap-[8px] pt-[6px]">
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium dark:border-slate-700"
+                className="inline-flex items-center justify-center rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-primary)] transition-colors hover:bg-[var(--clair-bg-subtle)]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                disabled={saving}
+                className="inline-flex items-center justify-center rounded-[8px] bg-[var(--clair-bg-brand-solid)] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)] disabled:opacity-50"
               >
-                Save Changes
+                {saving ? "Saving…" : "Save changes"}
               </button>
             </div>
           </form>

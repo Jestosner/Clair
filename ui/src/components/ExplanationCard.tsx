@@ -1,4 +1,4 @@
-import { BookOpen, Sparkles } from "lucide-react";
+import { BookOpen } from "lucide-react";
 
 import type { Explanation } from "../types/clair";
 import { RegisterBadge, SpeakButton } from "./RegisterBadge";
@@ -8,121 +8,151 @@ export function ExplanationCard({
   phrase,
   sourceLang,
   explanation,
-  compact = false,
+  density = "full",
+  expanded = true,
 }: {
   phrase: string;
   sourceLang: string;
   explanation: Explanation;
-  compact?: boolean;
+  density?: "full" | "popup";
+  expanded?: boolean;
 }) {
+  const isPopup = density === "popup";
+  const visibleIdioms =
+    isPopup && !expanded ? explanation.idioms.slice(0, 1) : explanation.idioms;
+  const visibleExamples =
+    isPopup && !expanded ? explanation.examples.slice(0, 1) : explanation.examples;
+  const showGrammar = (!isPopup || expanded) && explanation.grammar_notes.length > 0;
+
   return (
-    <div className="space-y-3.5">
-      {/* Phrase header + Register + Audio + Real Video Clips */}
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2
-              className={`font-semibold tracking-tight text-slate-900 dark:text-slate-50 ${
-                compact ? "text-base leading-snug" : "text-lg"
-              }`}
-            >
-              {phrase}
-            </h2>
-            <RegisterBadge register={explanation.register} />
-          </div>
+    <div className={`flex w-full flex-col ${isPopup ? "gap-[14px]" : "gap-[18px]"}`}>
+      {/* Phrase header + Register + Quiet Audio/Clips controls */}
+      <div className="flex items-start justify-between gap-[10px]">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-[8px]">
+          <h2
+            className={
+              isPopup
+                ? "break-words text-[19px] font-semibold leading-[25px] tracking-[-0.2px] text-[var(--clair-text-primary)]"
+                : "font-display break-words text-[26px] font-bold leading-[32px] tracking-[0.3px] text-[var(--clair-text-primary)]"
+            }
+          >
+            {phrase}
+          </h2>
+          <RegisterBadge register={explanation.register} />
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <SpeakButton text={phrase} lang={sourceLang} compact={compact} />
-          <RealClipsButton phrase={phrase} lang={sourceLang} compact={compact} />
+        <div className="flex shrink-0 items-center gap-[6px]">
+          <SpeakButton text={phrase} lang={sourceLang} size="md" />
+          <RealClipsButton
+            phrase={phrase}
+            lang={sourceLang}
+            size="md"
+            tone={isPopup ? "brand" : "subtle"}
+          />
         </div>
       </div>
 
-      {/* 1. Contextual Meaning */}
-      <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 dark:border-indigo-900/70 dark:bg-indigo-950/35">
-        <p className="text-sm font-medium leading-relaxed text-slate-900 dark:text-slate-100">
-          {explanation.meaning}
-        </p>
-
-        {/* 2. Literal Translation (crucial for French idioms) */}
-        {explanation.literal_translation && (
-          <p className="mt-1.5 text-xs italic text-indigo-800/85 dark:text-indigo-200/85">
-            Literally: “{explanation.literal_translation}”
+      {/* Meaning + Literal Translation with 3px Cobalt Accent Bar */}
+      <div className="flex items-stretch gap-[12px]">
+        <div className="w-[3px] shrink-0 rounded-full bg-[var(--clair-bg-brand-solid)]" />
+        <div className="flex min-w-0 flex-1 flex-col gap-[4px] py-[1px]">
+          <p className="break-words text-[14px] font-medium leading-[21px] text-[var(--clair-text-primary)]">
+            {explanation.meaning}
           </p>
-        )}
+          {explanation.literal_translation && (
+            <p className="break-words text-[14px] italic leading-[20px] text-[var(--clair-text-brand)]">
+              Literally “{explanation.literal_translation}”
+            </p>
+          )}
+        </div>
       </div>
 
-      {/* 3. Idioms / Slang / Contractions Breakdown */}
-      {explanation.idioms.length > 0 && (
-        <section className="space-y-1.5">
-          <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-            Idioms &amp; Expressions
-          </h3>
-          <div className="space-y-1.5">
-            {explanation.idioms.map((idiom, idx) => (
-              <div
-                key={`${idiom.expression}-${idx}`}
-                className="rounded-lg border border-amber-200/70 bg-amber-50/60 px-3 py-2 text-xs dark:border-amber-900/50 dark:bg-amber-950/25"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <div className="font-semibold text-slate-900 dark:text-slate-100">
+      {/* Idioms / Expressions */}
+      {visibleIdioms.length > 0 && (
+        <>
+          <div className="h-px w-full bg-[var(--clair-border-subtle)]" />
+          <div className="flex flex-col gap-[10px]">
+            {visibleIdioms.map((idiom, idx) => (
+              <div key={`${idiom.expression}-${idx}`} className="flex flex-col gap-[5px]">
+                <div className="flex flex-wrap items-center gap-[8px]">
+                  <span className="size-[7px] shrink-0 rounded-full bg-[var(--clair-bg-saffron-solid)]" />
+                  <span className="text-[13px] font-semibold leading-[18px] tracking-[-0.1px] text-[var(--clair-text-primary)]">
                     {idiom.expression}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <SpeakButton text={idiom.expression} lang={sourceLang} compact />
-                    <RealClipsButton phrase={idiom.expression} lang={sourceLang} compact />
-                  </div>
+                  </span>
+                  <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-saffron)]">
+                    · Idiom
+                  </span>
                 </div>
-                <div className="mt-0.5 text-slate-700 dark:text-slate-300">
+                <p className="break-words text-[12px] leading-[18px] text-[var(--clair-text-secondary)]">
                   {idiom.meaning}
-                </div>
-                {idiom.literal && (
-                  <div className="mt-0.5 italic text-slate-500 dark:text-slate-400">
+                </p>
+                {idiom.literal && (!isPopup || expanded) && (
+                  <p className="break-words text-[13px] italic leading-[19px] text-[var(--clair-text-saffron)]">
                     Lit. “{idiom.literal}”
-                  </div>
+                  </p>
                 )}
               </div>
             ))}
           </div>
-        </section>
+        </>
       )}
 
-      {/* 4. Grammar & Nuance Notes */}
-      {explanation.grammar_notes.length > 0 && (
-        <section className="space-y-1.5">
-          <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            <BookOpen className="h-3.5 w-3.5 text-indigo-500" />
-            Grammar &amp; Nuance
-          </h3>
-          <ul className="space-y-1 pl-4 text-xs leading-relaxed text-slate-700 list-disc dark:text-slate-300">
-            {explanation.grammar_notes.map((note, idx) => (
-              <li key={idx}>{note}</li>
-            ))}
-          </ul>
-        </section>
+      {/* Grammar & Nuance */}
+      {showGrammar && (
+        <>
+          <div className="h-px w-full bg-[var(--clair-border-subtle)]" />
+          <div className="flex flex-col gap-[6px]">
+            <div className="flex items-center gap-[6px]">
+              <BookOpen className="size-[13px] shrink-0 text-[var(--clair-text-brand)]" />
+              <span className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-brand)] uppercase">
+                GRAMMAR &amp; NUANCE
+              </span>
+            </div>
+            <div className="flex flex-col gap-[5px]">
+              {explanation.grammar_notes.map((note, idx) => (
+                <p
+                  key={idx}
+                  className="break-words text-[12px] leading-[18px] text-[var(--clair-text-secondary)]"
+                >
+                  • {note}
+                </p>
+              ))}
+            </div>
+          </div>
+        </>
       )}
 
-      {/* 5. Example Sentences */}
-      {explanation.examples.length > 0 && (
-        <section className="space-y-1.5">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            In Conversation
-          </h3>
-          <div className="space-y-1.5">
-            {explanation.examples.map((ex, idx) => (
-              <div
-                key={idx}
-                className="flex items-start justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900"
-              >
-                <div className="min-w-0">
-                  <p className="font-medium text-slate-900 dark:text-slate-100">{ex.source}</p>
-                  <p className="mt-0.5 text-slate-500 dark:text-slate-400">{ex.translation}</p>
+      {/* Example Sentences */}
+      {visibleExamples.length > 0 && (
+        <>
+          <div className="h-px w-full bg-[var(--clair-border-subtle)]" />
+          <div className="flex flex-col gap-[10px]">
+            {visibleExamples.map((ex, idx) => (
+              <div key={idx} className="flex items-center justify-between gap-[12px]">
+                <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+                  <p
+                    className={
+                      isPopup
+                        ? "break-words text-[12px] leading-[18px] text-[var(--clair-text-primary)]"
+                        : "break-words text-[13px] leading-[20px] text-[var(--clair-text-primary)]"
+                    }
+                  >
+                    {ex.source}
+                  </p>
+                  <p
+                    className={
+                      isPopup
+                        ? "break-words text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]"
+                        : "break-words text-[12px] leading-[18px] text-[var(--clair-text-muted)]"
+                    }
+                  >
+                    {ex.translation}
+                  </p>
                 </div>
-                <SpeakButton text={ex.source} lang={sourceLang} compact />
+                <SpeakButton text={ex.source} lang={sourceLang} size="sm" />
               </div>
             ))}
           </div>
-        </section>
+        </>
       )}
     </div>
   );

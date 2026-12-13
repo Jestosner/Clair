@@ -1,21 +1,132 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ============================================================================
+ * Clair 1.0 Design System Tokens (Warm Editorial Alabaster + Midnight Ink)
+ * Source: Figma "02 — Foundations & Tokens" & "07 — Interactive Prototype"
+ * ========================================================================== */
+:root {
+  --clair-bg-canvas: #f5f3ee;
+  --clair-bg-sidebar: #ffffff;
+  --clair-bg-surface: #ffffff;
+  --clair-bg-subtle: #edeae2;
+  --clair-bg-subtle-hover: #e3dfd4;
+  --clair-bg-brand-solid: #543ce0;
+  --clair-bg-brand-hover: #4530c4;
+  --clair-bg-brand-soft: #f2f0ff;
+  --clair-bg-brand-soft-hover: #e6e1ff;
+  --clair-bg-saffron-soft: #fdf9ea;
+  --clair-bg-saffron-solid: #e5b422;
+  --clair-bg-emerald-soft: #ecfdf5;
+  --clair-bg-rose-soft: #fff1f2;
+
+  --clair-border-default: #dfdbd0;
+  --clair-border-subtle: #edeae2;
+  --clair-border-brand: #cec4fe;
+  --clair-border-brand-focus: #6d54f0;
+  --clair-border-rose: #fecdd3;
+  --clair-border-emerald: #a7f3d0;
+
+  --clair-text-primary: #18181d;
+  --clair-text-secondary: #52504a;
+  --clair-text-muted: #6e6b63;
+  --clair-text-brand: #432dc0;
+  --clair-text-on-brand: #ffffff;
+  --clair-text-saffron: #856208;
+  --clair-text-emerald: #047857;
+  --clair-text-rose: #be123c;
+
+  --clair-radius-sm: 6px;
+  --clair-radius-md: 8px;
+  --clair-radius-lg: 12px;
+  --clair-radius-xl: 16px;
+  --clair-radius-full: 9999px;
+
+  --clair-shadow-card: 0px 1px 3px 0px #1417240d;
+  --clair-shadow-elevated:
+    0px 2px 4px -1px #1417240a, 0px 6px 16px -2px #14172414;
+  --clair-shadow-popup:
+    0px 4px 10px -2px #0f142414, 0px 18px 38px -6px #0f14242e;
+  --clair-shadow-modal: 0px 24px 48px -8px #0d0f1c3d;
+  --clair-scrim: #0d0f1a7a;
+}
+
+.dark {
+  --clair-bg-canvas: #0e1017;
+  --clair-bg-sidebar: #151821;
+  --clair-bg-surface: #151821;
+  --clair-bg-subtle: #252936;
+  --clair-bg-subtle-hover: #2f3445;
+  --clair-bg-brand-solid: #6d54f0;
+  --clair-bg-brand-hover: #7c66fa;
+  --clair-bg-brand-soft: #1c1736;
+  --clair-bg-brand-soft-hover: #251f47;
+  --clair-bg-saffron-soft: #29210f;
+  --clair-bg-saffron-solid: #efc94c;
+  --clair-bg-emerald-soft: #0f2922;
+  --clair-bg-rose-soft: #2e141c;
+
+  --clair-border-default: #353947;
+  --clair-border-subtle: #252936;
+  --clair-border-brand: #3c3178;
+  --clair-border-brand-focus: #8570f7;
+  --clair-border-rose: #5e2234;
+  --clair-border-emerald: #174d3e;
+
+  --clair-text-primary: #f4f2ec;
+  --clair-text-secondary: #9a9589;
+  --clair-text-muted: #9a9589;
+  --clair-text-brand: #b1a0fc;
+  --clair-text-on-brand: #ffffff;
+  --clair-text-saffron: #efc94c;
+  --clair-text-emerald: #34d399;
+  --clair-text-rose: #fda4af;
+
+  --clair-shadow-card: 0px 1px 3px 0px #00000040;
+  --clair-shadow-elevated: 0px 6px 16px -2px #00000066;
+  --clair-shadow-popup:
+    0px 4px 10px -2px #00000066, 0px 18px 38px -6px #00000099;
+  --clair-shadow-modal: 0px 24px 48px -8px #000000aa;
+  --clair-scrim: #05060ab3;
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
     margin: 0;
+    background-color: var(--clair-bg-canvas);
+    color: var(--clair-text-primary);
     font-family:
       "Inter",
       "Segoe UI",
       system-ui,
       -apple-system,
       sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled) {
+    cursor: pointer;
   }
 }
 
-/* Subtle custom scrollbars for the compact floating popup */
+.font-display {
+  font-family: "Cinzel", Georgia, "Times New Roman", serif;
+}
+
+/* Native select dropdowns match dark/light theme cleanly */
+select option {
+  background-color: var(--clair-bg-surface);
+  color: var(--clair-text-primary);
+}
+
+/* Subtle editorial scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -26,10 +137,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgb(148 163 184 / 0.35);
+  background: color-mix(in srgb, var(--clair-text-muted) 28%, transparent);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgb(148 163 184 / 0.6);
+  background: color-mix(in srgb, var(--clair-text-muted) 50%, transparent);
 }

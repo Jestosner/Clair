@@ -10,15 +10,18 @@ import { clairApi } from "../lib/api";
 export function RealClipsButton({
   phrase,
   lang,
-  compact = false,
+  size = "md",
+  tone = "subtle",
 }: {
   phrase: string;
   lang: string;
-  compact?: boolean;
+  size?: "sm" | "md" | "lg";
+  tone?: "subtle" | "brand";
 }) {
   const [opening, setOpening] = useState(false);
 
-  const handleOpen = async () => {
+  const handleOpen = async (event: React.MouseEvent) => {
+    event.stopPropagation();
     setOpening(true);
     try {
       await clairApi.openRealClips(phrase, lang);
@@ -27,22 +30,28 @@ export function RealClipsButton({
     }
   };
 
+  const dimClass =
+    size === "lg" ? "size-[30px]" : size === "sm" ? "size-[26px]" : "size-[28px]";
+
+  const toneClass =
+    tone === "brand"
+      ? "bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)] hover:bg-[var(--clair-bg-brand-soft-hover)]"
+      : "bg-[var(--clair-bg-subtle)] text-[var(--clair-text-secondary)] hover:bg-[var(--clair-bg-subtle-hover)] hover:text-[var(--clair-text-primary)]";
+
   return (
     <button
       type="button"
-      onClick={() => void handleOpen()}
+      onClick={(e) => void handleOpen(e)}
       disabled={opening}
-      title="Open real native-speaker YouTube clips on YouGlish in Clair's clips viewer"
-      className={`inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white text-slate-600 transition hover:border-indigo-300 hover:text-indigo-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500 dark:hover:text-indigo-300 ${
-        compact ? "px-1.5 py-1 text-[10px] font-medium" : "px-2 py-1 text-xs font-medium"
-      }`}
+      title="Watch real native-speaker clips on YouGlish"
+      aria-label="Watch real native-speaker clips"
+      className={`inline-flex shrink-0 items-center justify-center rounded-[8px] transition-colors disabled:opacity-50 ${dimClass} ${toneClass}`}
     >
       {opening ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        <Loader2 className="size-[14px] animate-spin" />
       ) : (
-        <Film className="h-3.5 w-3.5" />
+        <Film className="size-[14px]" />
       )}
-      <span>Real Clips</span>
     </button>
   );
 }

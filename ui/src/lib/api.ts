@@ -21,7 +21,12 @@ import type {
   UpdateFlashcard,
 } from "../types/clair";
 
+export type CompanionTab = "review" | "deck" | "history" | "settings";
+
 export const EVENT_LOOKUP_UPDATED = "clair://lookup-updated";
+export const EVENT_NAVIGATE_TAB = "clair://navigate-tab";
+export const EVENT_CARDS_CHANGED = "clair://cards-changed";
+export const EVENT_THEME_CHANGED = "clair://theme-changed";
 
 export function parseCommandError(err: unknown): CommandError {
   if (typeof err === "object" && err !== null && "message" in err && "code" in err) {
@@ -38,6 +43,15 @@ export const clairApi = {
 
   onLookupUpdated: (handler: (snapshot: LookupSnapshot) => void): Promise<UnlistenFn> =>
     listen<LookupSnapshot>(EVENT_LOOKUP_UPDATED, (event) => handler(event.payload)),
+
+  onNavigateTab: (handler: (tab: CompanionTab) => void): Promise<UnlistenFn> =>
+    listen<CompanionTab>(EVENT_NAVIGATE_TAB, (event) => handler(event.payload)),
+
+  onCardsChanged: (handler: () => void): Promise<UnlistenFn> =>
+    listen<void>(EVENT_CARDS_CHANGED, () => handler()),
+
+  onThemeChanged: (handler: (theme: "light" | "dark") => void): Promise<UnlistenFn> =>
+    listen<"light" | "dark">(EVENT_THEME_CHANGED, (event) => handler(event.payload)),
 
   explainText: (input: {
     phrase: string;
@@ -59,8 +73,12 @@ export const clairApi = {
   triggerHotkeyLookupNow: () => invoke<void>("trigger_hotkey_lookup_now"),
   setPopupPinned: (pinned: boolean) => invoke<void>("set_popup_pinned", { pinned }),
   hidePopup: () => invoke<void>("hide_popup"),
+  openPopupWindow: () => invoke<void>("open_popup_window"),
+  resizePopup: (height: number) => invoke<void>("resize_popup", { height }),
   hideCompanionWindow: () => invoke<void>("hide_companion_window"),
   openCompanionWindow: () => invoke<void>("open_companion_window"),
+  openCompanionTab: (tab: CompanionTab) => invoke<void>("open_companion_tab", { tab }),
+  broadcastTheme: (theme: "light" | "dark") => invoke<void>("broadcast_theme", { theme }),
   getServiceStatus: () => invoke<ServiceStatus>("get_service_status"),
   openRealClips: (phrase: string, sourceLang: string) =>
     invoke<void>("open_real_clips", { phrase, sourceLang }),

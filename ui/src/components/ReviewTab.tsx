@@ -1,82 +1,121 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Flame, Layers, Search, Sparkles } from "lucide-react";
+import { CheckCircle2, Search } from "lucide-react";
 
-import { clairApi, parseCommandError } from "../lib/api";
-import type {
-  Flashcard,
-  LookupResult,
-  RatingPreview,
-  ReviewRating,
-  StudyStats,
-} from "../types/clair";
-import { ExplanationCard } from "./ExplanationCard";
+import { clairApi } from "../lib/api";
+import type { Flashcard, RatingPreview, ReviewRating, StudyStats } from "../types/clair";
 import { RegisterBadge, SpeakButton } from "./RegisterBadge";
 import { RealClipsButton } from "./YouGlishPanel";
 
 export function ReviewTab({
-  onGoToSettings,
+  hotkey,
+  onDueChanged,
 }: {
-  onGoToSettings: () => void;
+  hotkey: string;
+  onDueChanged: () => void;
 }) {
   const [stats, setStats] = useState<StudyStats | null>(null);
   const [dueCards, setDueCards] = useState<Flashcard[]>([]);
+  const [sessionInitialDue, setSessionInitialDue] = useState<number>(0);
+  const [sessionReviewed, setSessionReviewed] = useState<number>(0);
   const [revealed, setRevealed] = useState(false);
   const [preview, setPreview] = useState<RatingPreview | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Built-in quick lookup playground right inside the Studio
-  const [quickPhrase, setQuickPhrase] = useState("");
-  const [quickContext, setQuickContext] = useState("");
-  const [quickLoading, setQuickLoading] = useState(false);
-  const [quickResult, setQuickResult] = useState<LookupResult | null>(null);
-  const [quickError, setQuickError] = useState<string | null>(null);
-  const [quickSaved, setQuickSaved] = useState(false);
+  // Voluntary extra practice queue when user clicks "Review again" at 0 due
+  const [practiceCards, setPracticeCards] = useState<Flashcard[] | null>(null);
+  const [practiceIndex, setPracticeIndex] = useState(0);
 
-  const loadQueue = useCallback(async () => {
+  const loadQueue = useCallback(async (resetSession = false) => {
     const [nextStats, cards] = await Promise.all([
       clairApi.getStudyStats(),
       clairApi.listDueFlashcards(undefined, 50),
     ]);
     setStats(nextStats);
     setDueCards(cards);
+    if (resetSession) {
+      setSessionInitialDue(nextStats.due_now);
+      setSessionReviewed(0);
+    }
     setRevealed(false);
     setPreview(null);
   }, []);
 
   useEffect(() => {
-    void loadQueue();
+    void loadQueue(true);
   }, [loadQueue]);
 
-  const currentCard = dueCards[0] ?? null;
+  useEffect(() => {
+    const unlistenPromise = clairApi
+      .onCardsChanged(() => {
+        void loadQueue(false);
+      })
+      .catch(() => () => {});
+    return () => {
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, [loadQueue]);
+
+  const inPractice = practiceCards !== null && practiceIndex < practiceCards.length;
+  const currentCard = inPractice ? practiceCards[practiceIndex] : (dueCards[0] ?? null);
 
   useEffect(() => {
     if (!currentCard) {
       setPreview(null);
       return;
     }
-    void clairApi.previewCardRatings(currentCard.id).then(setPreview);
+    void clairApi
+      .previewCardRatings(currentCard.id)
+      .then(setPreview)
+      .catch(() => setPreview(null));
   }, [currentCard]);
 
   const handleGrade = useCallback(
     async (rating: ReviewRating) => {
       if (!currentCard || submitting) return;
+
+      if (inPractice && practiceCards) {
+        setRevealed(false);
+        if (practiceIndex + 1 >= practiceCards.length) {
+          setPracticeCards(null);
+          setPracticeIndex(0);
+        } else {
+          setPracticeIndex((prev) => prev + 1);
+        }
+        return;
+      }
+
       setSubmitting(true);
       try {
         await clairApi.submitReview(currentCard.id, rating);
-        await loadQueue();
+        setSessionReviewed((prev) => prev + 1);
+        await loadQueue(false);
+        onDueChanged();
       } finally {
         setSubmitting(false);
       }
     },
-    [currentCard, loadQueue, submitting],
+    [currentCard, inPractice, loadQueue, onDueChanged, practiceCards, practiceIndex, submitting],
   );
 
-  // Anki-style keyboard shortcuts: Space to reveal, 1/2/3/4 to rate
+  const handlePracticeAgain = async () => {
+    const allCards = await clairApi.listFlashcards();
+    if (allCards.length === 0) {
+      void clairApi.openPopupWindow();
+      return;
+    }
+    setPracticeCards(allCards.slice(0, 20));
+    setPracticeIndex(0);
+    setRevealed(false);
+  };
+
+  // Anki-style keyboard shortcuts: Space/Enter to flip, 1/2/3/4 to rate
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) {
-        return;
+      if (target && ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName)) {
+        if (target.tagName !== "BUTTON" || event.code !== "Space") {
+          return;
+        }
       }
       if (!currentCard) return;
 
@@ -94,289 +133,204 @@ export function ReviewTab({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [currentCard, revealed, handleGrade]);
 
-  const runQuickLookup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!quickPhrase.trim()) return;
-    setQuickLoading(true);
-    setQuickError(null);
-    setQuickSaved(false);
-    try {
-      const res = await clairApi.explainText({
-        phrase: quickPhrase.trim(),
-        context: quickContext.trim() || null,
-      });
-      setQuickResult(res);
-      setQuickSaved(Boolean(res.existingCardId));
-    } catch (err) {
-      const parsed = parseCommandError(err);
-      setQuickError(parsed.message);
-      setQuickResult(null);
-    } finally {
-      setQuickLoading(false);
-    }
-  };
-
-  const saveQuickCard = async () => {
-    if (!quickResult) return;
-    try {
-      await clairApi.saveFlashcard({
-        source_lang: quickResult.sourceLang,
-        target_lang: quickResult.targetLang,
-        phrase: quickResult.phrase,
-        context_sentence: quickResult.context,
-        meaning: quickResult.explanation.meaning,
-        literal_translation: quickResult.explanation.literal_translation,
-        register: quickResult.explanation.register,
-        notes: quickResult.explanation.grammar_notes.join("\n") || null,
-        example: quickResult.explanation.examples[0] ?? null,
-      });
-      setQuickSaved(true);
-      await loadQueue();
-    } catch (err) {
-      setQuickError(parseCommandError(err).message);
-    }
-  };
+  const dueCount = stats?.due_now ?? dueCards.length;
+  const queueTotal = inPractice
+    ? practiceCards.length
+    : Math.max(sessionInitialDue, dueCount + sessionReviewed, 1);
+  const queuePos = inPractice
+    ? practiceIndex + 1
+    : Math.min(sessionReviewed + 1, queueTotal);
 
   return (
-    <div className="space-y-6">
-      {/* Study KPI Row */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <StatCard label="Due Now" value={stats?.due_now ?? 0} accent="indigo" />
-        <StatCard label="Reviewed Today" value={stats?.reviewed_today ?? 0} accent="emerald" />
-        <StatCard label="Total Cards" value={stats?.total_cards ?? 0} accent="slate" />
-        <StatCard label="Mastered" value={stats?.mastered_cards ?? 0} accent="amber" />
+    <div className="flex min-h-full flex-col items-center justify-between gap-[24px] px-[40px] pt-[30px] pb-[28px]">
+      {/* Page Header */}
+      <div className="flex w-full items-center justify-between">
+        <h1 className="text-[22px] font-bold leading-[28px] tracking-[-0.4px] text-[var(--clair-text-primary)]">
+          Review
+        </h1>
+        <span className="text-[12px] leading-[18px] text-[var(--clair-text-muted)]">
+          {dueCount} due
+        </span>
       </div>
 
-      {/* Active Anki-style FSRS Review Card */}
+      {/* Center Review Card (Front / Revealed / Caught Up) */}
       {currentCard ? (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <Layers className="h-3.5 w-3.5 text-indigo-500" />
-              {dueCards.length} remaining in queue · {currentCard.source_lang.toUpperCase()} →{" "}
-              {currentCard.target_lang.toUpperCase()}
+        <div className="w-full overflow-hidden rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] shadow-[var(--clair-shadow-card)]">
+          {/* Card Top Bar */}
+          <div className="flex items-center justify-between px-[24px] py-[14px]">
+            <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+              {queuePos} / {queueTotal} &nbsp;·&nbsp; {currentCard.source_lang.toUpperCase()}
+              {inPractice ? "  ·  Practice" : ""}
             </span>
             <RegisterBadge register={currentCard.register} />
           </div>
 
-          <div className="space-y-4 p-6 text-center">
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          <div className="h-px w-full bg-[var(--clair-border-subtle)]" />
+
+          {/* Card Body */}
+          <div
+            className={`flex flex-col items-center px-[40px] ${
+              revealed ? "gap-[16px] py-[28px]" : "gap-[20px] pt-[64px] pb-[56px]"
+            }`}
+          >
+            {/* Phrase + Speak + Real Clips */}
+            <div className="flex flex-wrap items-center justify-center gap-[12px]">
+              <h2 className="font-display text-center text-[32px] font-bold leading-[38px] tracking-[0.4px] text-[var(--clair-text-primary)]">
                 {currentCard.phrase}
               </h2>
-              <SpeakButton text={currentCard.phrase} lang={currentCard.source_lang} compact />
-              <RealClipsButton phrase={currentCard.phrase} lang={currentCard.source_lang} compact />
+              <div className="flex items-center gap-[8px]">
+                <SpeakButton
+                  text={currentCard.phrase}
+                  lang={currentCard.source_lang}
+                  size="lg"
+                />
+                <RealClipsButton
+                  phrase={currentCard.phrase}
+                  lang={currentCard.source_lang}
+                  size="lg"
+                  tone="subtle"
+                />
+              </div>
             </div>
 
             {currentCard.context_sentence && (
-              <p className="mx-auto max-w-lg rounded-lg bg-slate-50 px-3.5 py-2 text-sm italic text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+              <p className="max-w-[520px] text-center text-[14px] italic leading-[20px] text-[var(--clair-text-secondary)]">
                 “{currentCard.context_sentence}”
               </p>
             )}
 
             {revealed ? (
-              <div className="mx-auto mt-5 max-w-xl space-y-3 border-t border-slate-100 pt-5 text-left dark:border-slate-800">
-                <div className="rounded-xl bg-indigo-50/75 p-4 dark:bg-indigo-950/40">
-                  <p className="text-base font-semibold text-slate-900 dark:text-slate-50">
-                    {currentCard.meaning}
-                  </p>
-                  {currentCard.literal_translation && (
-                    <p className="mt-1 text-xs italic text-indigo-700 dark:text-indigo-300">
-                      Literally: “{currentCard.literal_translation}”
+              <>
+                <div className="h-px w-full bg-[var(--clair-border-subtle)]" />
+                <div className="flex w-full max-w-[560px] flex-col gap-[14px]">
+                  {/* Meaning + Literal Accent Bar */}
+                  <div className="flex items-stretch gap-[14px]">
+                    <div className="w-[3px] shrink-0 rounded-full bg-[var(--clair-bg-brand-solid)]" />
+                    <div className="flex min-w-0 flex-1 flex-col gap-[4px] py-[1px]">
+                      <p className="text-[15px] font-semibold leading-[21px] tracking-[-0.15px] text-[var(--clair-text-primary)]">
+                        {currentCard.meaning}
+                      </p>
+                      {currentCard.literal_translation && (
+                        <p className="text-[14px] italic leading-[20px] text-[var(--clair-text-brand)]">
+                          Literally “{currentCard.literal_translation}”
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {currentCard.notes && (
+                    <p className="whitespace-pre-line text-[12px] leading-[18px] text-[var(--clair-text-secondary)]">
+                      {currentCard.notes}
                     </p>
                   )}
-                </div>
 
-                {currentCard.notes && (
-                  <p className="whitespace-pre-line text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                    {currentCard.notes}
-                  </p>
-                )}
-
-                {currentCard.example && (
-                  <div className="flex items-start justify-between gap-2 rounded-lg border border-slate-200 px-3.5 py-2.5 text-xs dark:border-slate-800">
-                    <div>
-                      <p className="font-medium text-slate-900 dark:text-slate-100">
-                        {currentCard.example.source}
-                      </p>
-                      <p className="mt-0.5 text-slate-500 dark:text-slate-400">
-                        {currentCard.example.translation}
-                      </p>
+                  {currentCard.example && (
+                    <div className="flex items-center justify-between gap-[12px]">
+                      <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+                        <p className="text-[12px] leading-[18px] text-[var(--clair-text-primary)]">
+                          {currentCard.example.source}
+                        </p>
+                        <p className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
+                          {currentCard.example.translation}
+                        </p>
+                      </div>
+                      <SpeakButton
+                        text={currentCard.example.source}
+                        lang={currentCard.source_lang}
+                        size="sm"
+                      />
                     </div>
-                    <SpeakButton
-                      text={currentCard.example.source}
-                      lang={currentCard.source_lang}
-                      compact
+                  )}
+
+                  {/* FSRS Rating Row */}
+                  <div className="grid grid-cols-4 gap-[10px] pt-[6px]">
+                    <RatingButton
+                      shortcut="1"
+                      label="Again"
+                      interval={inPractice ? "Retry" : (preview?.again ?? "…")}
+                      bgVar="--clair-bg-rose-soft"
+                      disabled={submitting}
+                      onClick={() => void handleGrade("again")}
+                    />
+                    <RatingButton
+                      shortcut="2"
+                      label="Hard"
+                      interval={inPractice ? "Next" : (preview?.hard ?? "…")}
+                      bgVar="--clair-bg-saffron-soft"
+                      disabled={submitting}
+                      onClick={() => void handleGrade("hard")}
+                    />
+                    <RatingButton
+                      shortcut="3"
+                      label="Good"
+                      interval={inPractice ? "Next" : (preview?.good ?? "…")}
+                      bgVar="--clair-bg-brand-soft"
+                      disabled={submitting}
+                      onClick={() => void handleGrade("good")}
+                    />
+                    <RatingButton
+                      shortcut="4"
+                      label="Easy"
+                      interval={inPractice ? "Next" : (preview?.easy ?? "…")}
+                      bgVar="--clair-bg-emerald-soft"
+                      disabled={submitting}
+                      onClick={() => void handleGrade("easy")}
                     />
                   </div>
-                )}
-
-                <div className="grid grid-cols-4 gap-2 pt-3">
-                  <RatingButton
-                    shortcut="1"
-                    label="Again"
-                    interval={preview?.again ?? "…"}
-                    tone="rose"
-                    disabled={submitting}
-                    onClick={() => void handleGrade("again")}
-                  />
-                  <RatingButton
-                    shortcut="2"
-                    label="Hard"
-                    interval={preview?.hard ?? "…"}
-                    tone="amber"
-                    disabled={submitting}
-                    onClick={() => void handleGrade("hard")}
-                  />
-                  <RatingButton
-                    shortcut="3"
-                    label="Good"
-                    interval={preview?.good ?? "…"}
-                    tone="indigo"
-                    disabled={submitting}
-                    onClick={() => void handleGrade("good")}
-                  />
-                  <RatingButton
-                    shortcut="4"
-                    label="Easy"
-                    interval={preview?.easy ?? "…"}
-                    tone="emerald"
-                    disabled={submitting}
-                    onClick={() => void handleGrade("easy")}
-                  />
                 </div>
-              </div>
+              </>
             ) : (
-              <div className="pt-4">
+              <div className="flex flex-col items-center gap-[8px] pt-[14px]">
                 <button
                   type="button"
                   onClick={() => setRevealed(true)}
-                  className="rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+                  className="inline-flex items-center justify-center rounded-[12px] bg-[var(--clair-bg-brand-solid)] px-[16px] py-[8px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)]"
                 >
-                  Show Answer <span className="ml-1.5 text-xs opacity-75">(Space)</span>
+                  Show Answer
                 </button>
+                <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
+                  Click or press Space to flip
+                </span>
               </div>
             )}
           </div>
         </div>
       ) : (
-        <div className="flex flex-col items-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900/60">
-          <CheckCircle2 className="h-9 w-9 text-emerald-500" />
-          <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-slate-100">
-            All caught up for now!
-          </h3>
-          <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            Highlight any French expression in your browser, chat, or PDF and press your global
-            hotkey (default <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono dark:bg-slate-800">Ctrl+Alt+T</kbd>) to decode idioms and save new flashcards.
+        /* All Caught Up Card (Figma Proto / 03) */
+        <div className="flex w-full flex-col items-center justify-center gap-[14px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[40px] py-[84px] text-center shadow-[var(--clair-shadow-card)]">
+          <CheckCircle2 className="size-[36px] text-[var(--clair-text-emerald)]" />
+          <h2 className="font-display text-[26px] font-bold leading-[32px] tracking-[0.3px] text-[var(--clair-text-primary)]">
+            All caught up
+          </h2>
+          <p className="max-w-[380px] text-[13px] leading-[20px] text-[var(--clair-text-secondary)]">
+            Highlight text anywhere and press {hotkey} to capture new expressions.
           </p>
+          <button
+            type="button"
+            onClick={() => void handlePracticeAgain()}
+            className="mt-[2px] inline-flex items-center justify-center rounded-[8px] bg-[var(--clair-bg-brand-solid)] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)]"
+          >
+            {stats && stats.total_cards > 0 ? "Review again" : "Open Lookup Popup"}
+          </button>
         </div>
       )}
 
-      {/* Quick In-App Lookup Sandbox */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-            <Sparkles className="h-4 w-4 text-amber-500" />
-            Quick Lookup Playground
-          </h3>
-          <span className="text-[11px] text-slate-400">Decode a French phrase right here</span>
-        </div>
-
-        <form onSubmit={runQuickLookup} className="space-y-2">
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={quickPhrase}
-                onChange={(e) => setQuickPhrase(e.target.value)}
-                placeholder="Try: Il m'a posé un lapin, avoir le cafard, chuis crevé…"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={quickLoading}
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-            >
-              {quickLoading ? "Decoding…" : "Explain"}
-            </button>
-          </div>
-          <input
-            type="text"
-            value={quickContext}
-            onChange={(e) => setQuickContext(e.target.value)}
-            placeholder="Optional surrounding conversation context…"
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          />
-        </form>
-
-        {quickError && (
-          <div className="mt-3 flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-            <span>{quickError}</span>
-            {quickError.toLowerCase().includes("api key") && (
-              <button
-                type="button"
-                onClick={onGoToSettings}
-                className="ml-3 shrink-0 rounded-lg bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700"
-              >
-                Open Settings
-              </button>
-            )}
-          </div>
-        )}
-
-        {quickResult && (
-          <div className="mt-4 space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
-            <ExplanationCard
-              phrase={quickResult.phrase}
-              sourceLang={quickResult.sourceLang}
-              explanation={quickResult.explanation}
-            />
-            <div className="flex justify-end">
-              {quickSaved ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <Flame className="h-3.5 w-3.5" />
-                  Saved in your flashcard deck
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void saveQuickCard()}
-                  className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                >
-                  Save to Flashcard Deck
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
-    </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  accent,
-}: {
-  label: string;
-  value: number;
-  accent: "indigo" | "emerald" | "slate" | "amber";
-}) {
-  const colors = {
-    indigo: "text-indigo-600 dark:text-indigo-400",
-    emerald: "text-emerald-600 dark:text-emerald-400",
-    slate: "text-slate-900 dark:text-slate-100",
-    amber: "text-amber-600 dark:text-amber-400",
-  };
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-      <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-        {label}
-      </div>
-      <div className={`mt-1 text-2xl font-bold tracking-tight ${colors[accent]}`}>{value}</div>
+      {/* Bottom Quick Translate Pill (Action_QuickTranslate) */}
+      <button
+        type="button"
+        onClick={() => void clairApi.openPopupWindow()}
+        className="flex w-full max-w-[340px] items-center justify-between rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] py-[5px] transition-colors hover:border-[var(--clair-border-brand-focus)]"
+      >
+        <span className="flex items-center gap-[8px]">
+          <Search className="size-[12px] text-[var(--clair-text-muted)]" />
+          <span className="text-[11px] leading-[15px] text-[var(--clair-text-muted)]">
+            Lookup Popup ({hotkey})
+          </span>
+        </span>
+        <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-brand)]">
+          Open ↗
+        </span>
+      </button>
     </div>
   );
 }
@@ -385,37 +339,32 @@ function RatingButton({
   shortcut,
   label,
   interval,
-  tone,
+  bgVar,
   disabled,
   onClick,
 }: {
   shortcut: string;
   label: string;
   interval: string;
-  tone: "rose" | "amber" | "indigo" | "emerald";
+  bgVar: string;
   disabled: boolean;
   onClick: () => void;
 }) {
-  const styles = {
-    rose: "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300",
-    amber:
-      "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-300",
-    indigo:
-      "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900/70 dark:bg-indigo-950/50 dark:text-indigo-300",
-    emerald:
-      "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-300",
-  };
   return (
     <button
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className={`flex flex-col items-center rounded-xl border px-2 py-2 transition disabled:opacity-50 ${styles[tone]}`}
+      style={{ backgroundColor: `var(${bgVar})` }}
+      className="flex flex-col items-center justify-center gap-[2px] rounded-[12px] px-[12px] py-[10px] text-[var(--clair-text-primary)] transition hover:brightness-95 active:scale-[0.98] disabled:opacity-50 dark:hover:brightness-110"
     >
-      <span className="text-xs font-bold">
-        {label} <span className="opacity-60">[{shortcut}]</span>
+      <span className="flex items-center gap-[4px]">
+        <span className="text-[12px] font-semibold leading-[16px]">{label}</span>
+        <span className="text-[10px] font-medium leading-[14px] opacity-65">[{shortcut}]</span>
       </span>
-      <span className="mt-0.5 text-[11px] font-medium opacity-80">{interval}</span>
+      <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] opacity-85">
+        {interval}
+      </span>
     </button>
   );
 }
