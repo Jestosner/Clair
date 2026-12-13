@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use clair_core::CoreError;
+use clair_core::{CoreError, LanguageCode, detect_script_language};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Runtime, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tracing::{info, warn};
@@ -116,11 +116,13 @@ pub fn trigger_selection_lookup<R: Runtime>(app: AppHandle<R>) {
             }
         };
 
+        let preview_lang =
+            detect_script_language(&selection.text).unwrap_or_else(LanguageCode::auto);
         publish_lookup(
             &app,
             &LookupSnapshot::Loading {
                 phrase: selection.text.clone(),
-                source_lang: settings.source_lang.clone(),
+                source_lang: preview_lang,
                 target_lang: settings.target_lang.clone(),
             },
         );
@@ -183,8 +185,8 @@ pub fn show_popup_near<R: Runtime>(app: &AppHandle<R>, cursor: Option<(i32, i32)
 
 fn position_window_near_cursor<R: Runtime>(popup: &WebviewWindow<R>, cx: i32, cy: i32) {
     let size = popup.outer_size().ok();
-    let popup_w = size.map_or(412, |s| i32::try_from(s.width).unwrap_or(412));
-    let popup_h = size.map_or(500, |s| i32::try_from(s.height).unwrap_or(500));
+    let popup_w = size.map_or(432, |s| i32::try_from(s.width).unwrap_or(432));
+    let popup_h = size.map_or(520, |s| i32::try_from(s.height).unwrap_or(520));
 
     let active_monitor = popup
         .available_monitors()

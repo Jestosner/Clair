@@ -12,11 +12,13 @@ export function RealClipsButton({
   lang,
   size = "md",
   tone = "subtle",
+  returnTo = "main",
 }: {
   phrase: string;
   lang: string;
   size?: "sm" | "md" | "lg";
   tone?: "subtle" | "brand";
+  returnTo?: "popup" | "main";
 }) {
   const [opening, setOpening] = useState(false);
 
@@ -24,7 +26,7 @@ export function RealClipsButton({
     event.stopPropagation();
     setOpening(true);
     try {
-      await clairApi.openRealClips(phrase, lang);
+      await clairApi.openRealClips(phrase, lang, returnTo);
     } finally {
       setOpening(false);
     }

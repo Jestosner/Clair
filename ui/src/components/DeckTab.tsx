@@ -89,7 +89,7 @@ export function DeckTab({ onCardsChanged }: { onCardsChanged: () => void }) {
   };
 
   return (
-    <div className="flex flex-col gap-[22px] px-[40px] pt-[30px] pb-[28px]">
+    <div className="flex flex-col gap-[22px] px-[40px] pt-[8px] pb-[28px]">
       {/* Page Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-[22px] font-bold leading-[28px] tracking-[-0.4px] text-[var(--clair-text-primary)]">
@@ -156,7 +156,10 @@ export function DeckTab({ onCardsChanged }: { onCardsChanged: () => void }) {
             >
               <div className="flex min-w-0 flex-1 flex-col gap-[4px]">
                 <div className="flex flex-wrap items-center gap-[8px]">
-                  <h3 className="break-words text-[19px] font-semibold leading-[25px] tracking-[-0.2px] text-[var(--clair-text-primary)]">
+                  <h3
+                    dir="auto"
+                    className="break-words text-[19px] font-semibold leading-[25px] tracking-[-0.2px] text-[var(--clair-text-primary)]"
+                  >
                     {card.phrase}
                   </h3>
                   <RegisterBadge register={card.register} />

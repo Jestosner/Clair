@@ -6,8 +6,19 @@ use serde_json::{Value, json};
 pub fn explanation_response_schema() -> Value {
     json!({
         "type": "OBJECT",
-        "required": ["meaning", "idioms", "register", "grammar_notes", "examples"],
+        "required": [
+            "detected_language",
+            "meaning",
+            "idioms",
+            "register",
+            "grammar_notes",
+            "examples"
+        ],
         "properties": {
+            "detected_language": {
+                "type": "STRING",
+                "description": "ISO 639-1 2-letter lowercase language code of the highlighted source excerpt (e.g. fr, ar, es, de, en, it, pt, ja, ko, zh)."
+            },
             "meaning": {
                 "type": "STRING",
                 "description": "Natural, contextual meaning in the target explanation language."

@@ -142,7 +142,7 @@ export function ReviewTab({
     : Math.min(sessionReviewed + 1, queueTotal);
 
   return (
-    <div className="flex min-h-full flex-col items-center justify-between gap-[24px] px-[40px] pt-[30px] pb-[28px]">
+    <div className="flex min-h-full flex-col items-center justify-between gap-[24px] px-[40px] pt-[8px] pb-[28px]">
       {/* Page Header */}
       <div className="flex w-full items-center justify-between">
         <h1 className="text-[22px] font-bold leading-[28px] tracking-[-0.4px] text-[var(--clair-text-primary)]">
@@ -175,7 +175,10 @@ export function ReviewTab({
           >
             {/* Phrase + Speak + Real Clips */}
             <div className="flex flex-wrap items-center justify-center gap-[12px]">
-              <h2 className="font-display text-center text-[32px] font-bold leading-[38px] tracking-[0.4px] text-[var(--clair-text-primary)]">
+              <h2
+                dir="auto"
+                className="font-display text-center text-[32px] font-bold leading-[38px] tracking-[0.4px] text-[var(--clair-text-primary)]"
+              >
                 {currentCard.phrase}
               </h2>
               <div className="flex items-center gap-[8px]">

@@ -20,8 +20,8 @@ import type { CommandError, LookupResult, LookupSnapshot, NewFlashcard } from ".
 import { BrandAppIcon, BrandLogoLockup } from "./BrandMark";
 import { ExplanationCard } from "./ExplanationCard";
 
-const COMPACT_HEIGHT = 500;
-const EXPANDED_HEIGHT = 670;
+const COMPACT_HEIGHT = 520;
+const EXPANDED_HEIGHT = 690;
 
 export function PopupView() {
   useTheme();
@@ -121,7 +121,7 @@ export function PopupView() {
     setSnapshot({
       status: "loading",
       phrase: opts.phrase,
-      sourceLang: "fr",
+      sourceLang: "auto",
       targetLang: "en",
     });
     try {
@@ -213,49 +213,54 @@ export function PopupView() {
   );
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)]">
-      {/* Draggable Borderless Header (Figma PopupHeader) */}
-      <header
-        data-tauri-drag-region
-        className="flex shrink-0 items-center justify-between border-b border-[var(--clair-border-subtle)] py-[12px] pr-[14px] pl-[16px] select-none"
-      >
-        <div data-tauri-drag-region className="flex items-center gap-[8px]">
-          <BrandLogoLockup variant="compact" />
-          {snapshot.status === "idle" && (
-            <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
-              {hotkey}
-            </span>
-          )}
-          {snapshot.status === "loading" && (
-            <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
-              Detecting…
-            </span>
-          )}
-          {activeResult && (
-            <>
-              <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
-                {activeResult.sourceLang.toUpperCase()}
-              </span>
-              {!saveOpen && (
-                <span
-                  title={
-                    activeResult.fromCache
-                      ? "Served instantly from local cache"
-                      : activeResult.providerUsed
-                        ? `Answered by ${activeResult.providerUsed}`
-                        : "Live explanation"
-                  }
-                  className="size-[6px] shrink-0 rounded-full"
-                  style={{
-                    backgroundColor: activeResult.fromCache
-                      ? "var(--clair-text-emerald)"
-                      : "var(--clair-bg-brand-solid)",
-                  }}
-                />
+    <div className="h-screen w-screen bg-transparent p-[10px]">
+      <div className="flex h-full w-full flex-col overflow-hidden rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)] shadow-[var(--clair-shadow-popup)]">
+        {/* Draggable Borderless Header (Figma PopupHeader) */}
+        <header
+          data-tauri-drag-region
+          className="flex shrink-0 items-center justify-between border-b border-[var(--clair-border-subtle)] py-[12px] pr-[14px] pl-[16px] select-none"
+        >
+          <div data-tauri-drag-region className="flex items-center gap-[8px]">
+            <div className="pointer-events-none flex items-center gap-[8px]">
+              <BrandLogoLockup variant="compact" />
+              {snapshot.status === "idle" && (
+                <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+                  {hotkey}
+                </span>
               )}
-            </>
-          )}
-        </div>
+              {snapshot.status === "loading" && (
+                <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+                  {snapshot.sourceLang && snapshot.sourceLang !== "auto"
+                    ? `${snapshot.sourceLang.toUpperCase()} · Decoding…`
+                    : "Detecting…"}
+                </span>
+              )}
+              {activeResult &&
+                activeResult.sourceLang &&
+                activeResult.sourceLang !== "auto" && (
+                  <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+                    {activeResult.sourceLang.toUpperCase()}
+                  </span>
+                )}
+            </div>
+            {activeResult && !saveOpen && (
+              <span
+                title={
+                  activeResult.fromCache
+                    ? "Served instantly from local cache"
+                    : activeResult.providerUsed
+                      ? `Answered by ${activeResult.providerUsed}`
+                      : "Live explanation"
+                }
+                className="size-[6px] shrink-0 rounded-full"
+                style={{
+                  backgroundColor: activeResult.fromCache
+                    ? "var(--clair-text-emerald)"
+                    : "var(--clair-bg-brand-solid)",
+                }}
+              />
+            )}
+          </div>
 
         <div className="flex items-center gap-[4px]">
           <button
@@ -339,7 +344,10 @@ export function PopupView() {
         {/* STATE 2: LOADING (Figma Popup Flow / 02) */}
         {snapshot.status === "loading" && (
           <div className="flex flex-col gap-[14px]">
-            <p className="break-words text-[19px] font-semibold leading-[25px] tracking-[-0.2px] text-[var(--clair-text-primary)]">
+            <p
+              dir="auto"
+              className="break-words text-[19px] font-semibold leading-[25px] tracking-[-0.2px] text-[var(--clair-text-primary)]"
+            >
               “{snapshot.phrase}”
             </p>
             <div className="flex animate-pulse flex-col gap-[14px]">
@@ -619,6 +627,7 @@ export function PopupView() {
           )}
         </footer>
       )}
+      </div>
     </div>
   );
 }

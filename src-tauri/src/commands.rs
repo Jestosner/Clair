@@ -113,6 +113,35 @@ pub fn hide_companion_window(app: AppHandle) {
     }
 }
 
+#[tauri::command]
+pub fn minimize_companion_window(app: AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.minimize();
+    }
+}
+
+#[tauri::command]
+pub fn toggle_maximize_companion_window(app: AppHandle) -> bool {
+    let Some(main) = app.get_webview_window("main") else {
+        return false;
+    };
+    let currently_max = main.is_maximized().unwrap_or(false);
+    if currently_max {
+        let _ = main.unmaximize();
+        false
+    } else {
+        let _ = main.maximize();
+        true
+    }
+}
+
+#[tauri::command]
+pub fn is_companion_maximized(app: AppHandle) -> bool {
+    app.get_webview_window("main")
+        .and_then(|w| w.is_maximized().ok())
+        .unwrap_or(false)
+}
+
 pub const EVENT_NAVIGATE_TAB: &str = "clair://navigate-tab";
 pub const EVENT_CARDS_CHANGED: &str = "clair://cards-changed";
 pub const EVENT_THEME_CHANGED: &str = "clair://theme-changed";
@@ -151,12 +180,12 @@ pub fn resize_popup(app: AppHandle, height: f64) {
     let Some(popup) = app.get_webview_window("popup") else {
         return;
     };
-    let clamped_height = height.clamp(420.0, 740.0);
+    let clamped_height = height.clamp(440.0, 760.0);
     let scale = popup.scale_factor().unwrap_or(1.0);
     let current_width = popup
         .inner_size()
-        .map_or(412.0, |sz| f64::from(sz.width) / scale)
-        .clamp(360.0, 560.0);
+        .map_or(432.0, |sz| f64::from(sz.width) / scale)
+        .clamp(380.0, 580.0);
 
     let _ = popup.set_size(LogicalSize::new(current_width, clamped_height));
 
@@ -208,8 +237,129 @@ pub fn get_service_status(
     })
 }
 
-/// Opens (or reuses) a dedicated first-party `WebView2` window directly on `YouGlish` so real
-/// `YouTube` native-speaker clips play reliably without iframe CORS/CSP/embed restrictions.
+const CLIPS_BACK_NAV_HOST: &str = "clair-return.local";
+
+const CLIPS_TOOLBAR_INIT_SCRIPT: &str = r#"
+(() => {
+  if (window.top !== window.self || window.location.href === 'about:blank') return;
+  const mount = () => {
+    if (document.getElementById('clair-clips-bar-host')) return;
+    if (!document.body) return;
+    const host = document.createElement('div');
+    host.id = 'clair-clips-bar-host';
+    host.style.cssText = 'position:fixed;top:0;left:0;right:0;height:42px;z-index:2147483647;';
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <style>
+        .bar {
+          box-sizing: border-box;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          height: 42px;
+          padding: 0 14px;
+          background: #151821;
+          border-bottom: 1px solid #353947;
+          font-family: Inter, "Segoe UI", system-ui, sans-serif;
+          color: #f4f2ec;
+          user-select: none;
+        }
+        .left { display: flex; align-items: center; gap: 10px; }
+        .btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          border: 0;
+          border-radius: 8px;
+          padding: 6px 12px;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 120ms ease;
+        }
+        .back-clair {
+          background: #6d54f0;
+          color: #ffffff;
+        }
+        .back-clair:hover { background: #7c66fa; }
+        .nav-btn {
+          background: #252936;
+          color: #f4f2ec;
+          padding: 6px 10px;
+        }
+        .nav-btn:hover { background: #353947; }
+        .title {
+          font-size: 12px;
+          font-weight: 600;
+          color: #9a9589;
+          letter-spacing: 0.2px;
+        }
+        .hint {
+          font-size: 11px;
+          color: #9a9589;
+        }
+      </style>
+      <div class="bar">
+        <div class="left">
+          <button class="btn back-clair" id="clair-back" type="button">← Back to Clair</button>
+          <button class="btn nav-btn" id="page-back" type="button" title="Previous page">◀</button>
+          <span class="title">Clair · Real Clips (YouGlish)</span>
+        </div>
+        <span class="hint">Esc to return</span>
+      </div>
+    `;
+    shadow.getElementById('clair-back')?.addEventListener('click', () => {
+      window.location.href = 'https://clair-return.local/back';
+    });
+    shadow.getElementById('page-back')?.addEventListener('click', () => {
+      window.history.back();
+    });
+    document.documentElement.style.paddingTop = '42px';
+    document.body.prepend(host);
+  };
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      window.location.href = 'https://clair-return.local/back';
+    }
+  });
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', mount);
+  } else {
+    mount();
+  }
+  const obs = new MutationObserver(mount);
+  obs.observe(document.documentElement, { childList: true, subtree: false });
+})();
+"#;
+
+/// Stops playback in the `clips` window, hides it cleanly, and returns focus to whichever
+/// Clair window (`popup` or `main`) opened it.
+pub fn close_clips_and_return(app: &AppHandle) {
+    if let Some(clips) = app.get_webview_window("clips") {
+        if let Ok(blank) = Url::parse("about:blank") {
+            let _ = clips.navigate(blank);
+        }
+        let _ = clips.hide();
+    }
+
+    let return_target = app
+        .try_state::<AppState>()
+        .map_or_else(|| "main".to_owned(), |s| s.clips_return_target());
+
+    if return_target == "popup"
+        && let Some(popup) = app.get_webview_window("popup")
+    {
+        let _ = popup.show();
+        let _ = popup.set_focus();
+        return;
+    }
+    show_companion_window(app);
+}
+
+/// Opens (or reuses) a dedicated first-party `WebView2` window directly on `YouGlish` with an
+/// injected Clair `← Back to Clair` toolbar so users can return effortlessly without closing Clair.
 ///
 /// MUST be `async fn` on Windows: Tauri executes sync commands on the main UI thread, where
 /// `WebviewWindowBuilder::build()` deadlocks `WebView2` initialization (freezing the window).
@@ -217,9 +367,13 @@ pub fn get_service_status(
 #[tauri::command]
 pub async fn open_real_clips(
     app: AppHandle,
+    state: State<'_, AppState>,
     phrase: String,
     source_lang: String,
+    return_to: Option<String>,
 ) -> Result<(), CommandError> {
+    state.set_clips_return_target(return_to.as_deref().unwrap_or("main"));
+
     let url_str = build_youglish_url(&phrase, &source_lang);
     let url = Url::parse(&url_str)
         .map_err(|err| CommandError::internal(format!("invalid YouGlish URL: {err}")))?;
@@ -237,11 +391,23 @@ pub async fn open_real_clips(
         return Ok(());
     }
 
+    let nav_app = app.clone();
     WebviewWindowBuilder::new(&app, "clips", WebviewUrl::External(url))
         .title(&title)
-        .inner_size(880.0, 680.0)
-        .min_inner_size(520.0, 440.0)
+        .inner_size(920.0, 700.0)
+        .min_inner_size(520.0, 460.0)
         .center()
+        .initialization_script(CLIPS_TOOLBAR_INIT_SCRIPT)
+        .on_navigation(move |target_url| {
+            if target_url.host_str() == Some(CLIPS_BACK_NAV_HOST) {
+                let handle = nav_app.clone();
+                tauri::async_runtime::spawn(async move {
+                    close_clips_and_return(&handle);
+                });
+                return false;
+            }
+            true
+        })
         .build()
         .map_err(|err| {
             CommandError::internal(format!("failed to open Real Clips window: {err}"))
@@ -587,10 +753,7 @@ pub fn get_audio_status(
 ) -> Result<AudioStatus, CommandError> {
     let lang = match source_lang.as_deref().filter(|s| !s.trim().is_empty()) {
         Some(raw) => LanguageCode::new(raw).map_err(CommandError::from)?,
-        None => state
-            .storage
-            .load_settings()
-            .map_or_else(|_| LanguageCode::french(), |s| s.source_lang),
+        None => LanguageCode::auto(),
     };
     Ok(AudioStatus {
         cache: state.audio.cache_stats().map_err(CommandError::from)?,
@@ -633,7 +796,7 @@ pub fn open_external_url(url: String) -> Result<(), CommandError> {
 
 fn build_youglish_url(phrase: &str, source_lang: &str) -> String {
     let yg_lang = match source_lang.trim().to_ascii_lowercase().as_str() {
-        "en" => "english",
+        "fr" => "french",
         "es" => "spanish",
         "de" => "german",
         "it" => "italian",
@@ -642,7 +805,15 @@ fn build_youglish_url(phrase: &str, source_lang: &str) -> String {
         "ja" => "japanese",
         "ko" => "korean",
         "zh" => "chinese",
-        _ => "french",
+        "ru" => "russian",
+        "tr" => "turkish",
+        "nl" => "dutch",
+        "pl" => "polish",
+        "el" => "greek",
+        "he" => "hebrew",
+        "sv" => "swedish",
+        // English and any other language not mapped explicitly above.
+        _ => "english",
     };
 
     let cleaned = phrase.trim().trim_matches(|c: char| {
@@ -706,5 +877,6 @@ mod tests {
             build_youglish_url("hola", "es"),
             "https://youglish.com/pronounce/hola/spanish"
         );
+        assert!(build_youglish_url("أنا شفته بالأمس", "ar").ends_with("/arabic"));
     }
 }

@@ -78,7 +78,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       setSettings(saved);
       setFallbackModelsInput(saved.gemini_fallback_models.join(", "));
       setDirty(false);
-      const nextAudio = await clairApi.getAudioStatus(saved.source_lang);
+      const nextAudio = await clairApi.getAudioStatus();
       setAudioStatus(nextAudio);
       onSettingsSaved();
       setNotice({ kind: "ok", text: "Preferences saved." });
@@ -179,7 +179,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
   const modelOptions = activeModels.includes(activeModelValue)
     ? activeModels
     : [activeModelValue, ...activeModels];
-  const installCmd = `.\\scripts\\install-voice.ps1 -Lang ${settings.source_lang}`;
+  const installCmd = ".\\scripts\\install-voice.ps1 -Lang fr";
   const piperActive = Boolean(
     audioStatus?.piper.binaryFound && audioStatus?.piper.voiceModelFound,
   );
@@ -195,7 +195,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
   };
 
   return (
-    <div className="flex flex-col gap-[10px] px-[40px] pt-[16px] pb-[24px]">
+    <div className="flex flex-col gap-[10px] px-[40px] pt-[2px] pb-[24px]">
       {/* Page Header */}
       <div className="flex items-center justify-between gap-[12px]">
         <h1 className="text-[22px] font-bold leading-[28px] tracking-[-0.4px] text-[var(--clair-text-primary)]">
@@ -308,33 +308,18 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         </div>
       </section>
 
-      {/* 2. LANGUAGE & SHORTCUT */}
+      {/* 2. LANGUAGE & SHORTCUT (matches Figma: Explanation language + Hotkey; source auto-detected) */}
       <section className="flex flex-col gap-[8px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[11px]">
-        <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
-          LANGUAGE &amp; SHORTCUT
-        </h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
+            LANGUAGE &amp; SHORTCUT
+          </h2>
+          <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+            Source language auto-detected
+          </span>
+        </div>
 
-        <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-[1fr_1fr_170px]">
-          <label className="flex flex-col gap-[4px]">
-            <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
-              Learning language
-            </span>
-            <div className="relative h-[38px]">
-              <select
-                value={settings.source_lang}
-                onChange={(e) => patchSettings({ source_lang: e.target.value })}
-                className="h-full w-full appearance-none rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] pr-[30px] pl-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
-              >
-                {LANGUAGE_OPTIONS.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute top-1/2 right-[12px] size-[15px] -translate-y-1/2 text-[var(--clair-text-muted)]" />
-            </div>
-          </label>
-
+        <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-[1fr_180px]">
           <label className="flex flex-col gap-[4px]">
             <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
               Explanation language

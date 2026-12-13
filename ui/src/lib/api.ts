@@ -76,12 +76,15 @@ export const clairApi = {
   openPopupWindow: () => invoke<void>("open_popup_window"),
   resizePopup: (height: number) => invoke<void>("resize_popup", { height }),
   hideCompanionWindow: () => invoke<void>("hide_companion_window"),
+  minimizeCompanionWindow: () => invoke<void>("minimize_companion_window"),
+  toggleMaximizeCompanionWindow: () => invoke<boolean>("toggle_maximize_companion_window"),
+  isCompanionMaximized: () => invoke<boolean>("is_companion_maximized"),
   openCompanionWindow: () => invoke<void>("open_companion_window"),
   openCompanionTab: (tab: CompanionTab) => invoke<void>("open_companion_tab", { tab }),
   broadcastTheme: (theme: "light" | "dark") => invoke<void>("broadcast_theme", { theme }),
   getServiceStatus: () => invoke<ServiceStatus>("get_service_status"),
-  openRealClips: (phrase: string, sourceLang: string) =>
-    invoke<void>("open_real_clips", { phrase, sourceLang }),
+  openRealClips: (phrase: string, sourceLang: string, returnTo: "popup" | "main" = "main") =>
+    invoke<void>("open_real_clips", { phrase, sourceLang, returnTo }),
 
   saveFlashcard: (draft: NewFlashcard) => invoke<Flashcard>("save_flashcard", { draft }),
   updateFlashcard: (update: UpdateFlashcard) => invoke<Flashcard>("update_flashcard", { update }),

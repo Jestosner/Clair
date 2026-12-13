@@ -17,7 +17,7 @@ pub use flashcard::{
 };
 pub use models::{
     DEFAULT_MAX_SELECTION_CHARS, ExampleSentence, Explanation, IdiomNote, LanguageCode, Register,
-    normalize_phrase, validate_selection,
+    detect_script_language, normalize_phrase, resolve_detected_language, validate_selection,
 };
 pub use scheduler::{FsrsScheduler, ScheduleOutcome, Scheduler, format_interval};
 pub use traits::{

@@ -40,6 +40,16 @@ impl LanguageCode {
     }
 
     #[must_use]
+    pub fn auto() -> Self {
+        Self("auto".to_owned())
+    }
+
+    #[must_use]
+    pub fn is_auto(&self) -> bool {
+        self.0 == "auto"
+    }
+
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -81,12 +91,136 @@ pub struct ExampleSentence {
 /// Structured AI explanation returned by any `AiProvider` (matching our 5-section popup).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Explanation {
+    #[serde(default, deserialize_with = "deserialize_optional_lang")]
+    pub detected_language: Option<LanguageCode>,
     pub meaning: String,
     pub literal_translation: Option<String>,
     pub idioms: Vec<IdiomNote>,
     pub register: Register,
     pub grammar_notes: Vec<String>,
     pub examples: Vec<ExampleSentence>,
+}
+
+/// Fast, zero-dependency Unicode script detector for non-Latin scripts (Arabic, Japanese,
+/// Korean, Chinese, Cyrillic, Greek, Hebrew, Devanagari, Thai).
+///
+/// Returns `None` for Latin-script text so the AI provider distinguishes French/Spanish/German/etc.
+#[must_use]
+pub fn detect_script_language(text: &str) -> Option<LanguageCode> {
+    let mut arabic = 0usize;
+    let mut kana = 0usize;
+    let mut hangul = 0usize;
+    let mut han = 0usize;
+    let mut cyrillic = 0usize;
+    let mut greek = 0usize;
+    let mut hebrew = 0usize;
+    let mut devanagari = 0usize;
+    let mut thai = 0usize;
+
+    for ch in text.chars() {
+        match ch {
+            '\u{0600}'..='\u{06FF}'
+            | '\u{0750}'..='\u{077F}'
+            | '\u{08A0}'..='\u{08FF}'
+            | '\u{FB50}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFF}' => arabic += 1,
+            '\u{3040}'..='\u{30FF}' | '\u{31F0}'..='\u{31FF}' => kana += 1,
+            '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' => {
+                hangul += 1;
+            }
+            '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}' => han += 1,
+            '\u{0400}'..='\u{04FF}' => cyrillic += 1,
+            '\u{0370}'..='\u{03FF}' => greek += 1,
+            '\u{0590}'..='\u{05FF}' => hebrew += 1,
+            '\u{0900}'..='\u{097F}' => devanagari += 1,
+            '\u{0E00}'..='\u{0E7F}' => thai += 1,
+            _ => {}
+        }
+    }
+
+    if kana > 0 {
+        return LanguageCode::new("ja").ok();
+    }
+    if hangul > 0 {
+        return LanguageCode::new("ko").ok();
+    }
+
+    let scores = [
+        (arabic, "ar"),
+        (han, "zh"),
+        (cyrillic, "ru"),
+        (greek, "el"),
+        (hebrew, "he"),
+        (devanagari, "hi"),
+        (thai, "th"),
+    ];
+
+    scores
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .max_by_key(|(count, _)| *count)
+        .and_then(|(_, code)| LanguageCode::new(code).ok())
+}
+
+/// Resolves the best source language for a phrase + explanation, combining AI detection
+/// with deterministic Unicode script detection so non-Latin languages (e.g. Arabic)
+/// are never mislabeled as French/English.
+#[must_use]
+pub fn resolve_detected_language(phrase: &str, explanation: &Explanation) -> LanguageCode {
+    if let Some(script_lang) = detect_script_language(phrase) {
+        return script_lang;
+    }
+
+    if let Some(ai_lang) = explanation
+        .detected_language
+        .as_ref()
+        .filter(|lang| !lang.is_auto())
+    {
+        return ai_lang.clone();
+    }
+
+    LanguageCode::auto()
+}
+
+fn normalize_detected_lang(raw: &str) -> Option<LanguageCode> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || trimmed == "auto" || trimmed == "unknown" {
+        return None;
+    }
+
+    let mapped = match trimmed.as_str() {
+        "french" | "français" | "francais" => "fr",
+        "english" => "en",
+        "arabic" | "egyptian arabic" | "levantine arabic" | "msa" => "ar",
+        "spanish" | "español" | "espanol" => "es",
+        "german" | "deutsch" => "de",
+        "italian" | "italiano" => "it",
+        "portuguese" | "português" | "portugues" => "pt",
+        "japanese" => "ja",
+        "korean" => "ko",
+        "chinese" | "mandarin" | "cantonese" => "zh",
+        "russian" => "ru",
+        "turkish" => "tr",
+        "dutch" => "nl",
+        "polish" => "pl",
+        "greek" => "el",
+        "hebrew" => "he",
+        "hindi" => "hi",
+        "thai" => "th",
+        other => other.split(['-', '_']).next().unwrap_or(other),
+    };
+
+    LanguageCode::new(mapped)
+        .ok()
+        .filter(|lang| !lang.is_auto())
+}
+
+fn deserialize_optional_lang<'de, D>(deserializer: D) -> Result<Option<LanguageCode>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    Ok(raw.as_deref().and_then(normalize_detected_lang))
 }
 
 /// Normalizes a phrase for cache lookups and duplicate-card detection:
@@ -205,5 +339,38 @@ mod tests {
         let reparsed: Explanation =
             serde_json::from_str(&serialized).expect("re-parse serialized Explanation");
         assert_eq!(parsed, reparsed);
+    }
+
+    #[test]
+    fn detects_arabic_and_other_scripts_even_with_code_switching() {
+        assert_eq!(
+            detect_script_language("انت بتتكلم علي واحد شيفته overnight زي حالاتي كده 😂"),
+            Some(LanguageCode::new("ar").expect("ar"))
+        );
+        assert_eq!(
+            detect_script_language("おつかれさまです"),
+            Some(LanguageCode::new("ja").expect("ja"))
+        );
+        assert_eq!(detect_script_language("Il m'a posé un lapin"), None);
+
+        let exp = Explanation {
+            detected_language: Some(LanguageCode::french()),
+            meaning: "test".to_owned(),
+            literal_translation: None,
+            idioms: vec![],
+            register: Register::Casual,
+            grammar_notes: vec![],
+            examples: vec![],
+        };
+        // Even if a stale cache or model said "fr", Arabic script takes precedence.
+        assert_eq!(
+            resolve_detected_language("أنا شفته بالأمس", &exp),
+            LanguageCode::new("ar").expect("ar")
+        );
+        // For Latin script, AI-detected language is respected.
+        assert_eq!(
+            resolve_detected_language("Il m'a posé un lapin", &exp),
+            LanguageCode::french()
+        );
     }
 }

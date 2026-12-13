@@ -16,6 +16,7 @@ export interface ExampleSentence {
 }
 
 export interface Explanation {
+  detected_language?: string | null;
   meaning: string;
   literal_translation: string | null;
   idioms: IdiomNote[];

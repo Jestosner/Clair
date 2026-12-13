@@ -64,7 +64,7 @@ export function HistoryTab({ onCardSaved }: { onCardSaved: () => void }) {
   };
 
   return (
-    <div className="flex flex-col gap-[22px] px-[40px] pt-[30px] pb-[28px]">
+    <div className="flex flex-col gap-[22px] px-[40px] pt-[8px] pb-[28px]">
       {/* Page Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-[22px] font-bold leading-[28px] tracking-[-0.4px] text-[var(--clair-text-primary)]">
@@ -116,7 +116,10 @@ export function HistoryTab({ onCardSaved }: { onCardSaved: () => void }) {
                     <span className="shrink-0 text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
                       {entry.source_lang.toUpperCase()}
                     </span>
-                    <span className="truncate text-[15px] font-semibold leading-[21px] tracking-[-0.15px] text-[var(--clair-text-primary)]">
+                    <span
+                      dir="auto"
+                      className="truncate text-[15px] font-semibold leading-[21px] tracking-[-0.15px] text-[var(--clair-text-primary)]"
+                    >
                       {entry.phrase}
                     </span>
                     <RegisterBadge register={entry.explanation.register} />

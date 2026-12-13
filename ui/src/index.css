@@ -97,7 +97,7 @@
   #root {
     height: 100%;
     margin: 0;
-    background-color: var(--clair-bg-canvas);
+    background: transparent !important;
     color: var(--clair-text-primary);
     font-family:
       "Inter",

@@ -30,6 +30,7 @@ export function ExplanationCard({
       <div className="flex items-start justify-between gap-[10px]">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-[8px]">
           <h2
+            dir="auto"
             className={
               isPopup
                 ? "break-words text-[19px] font-semibold leading-[25px] tracking-[-0.2px] text-[var(--clair-text-primary)]"
@@ -47,6 +48,7 @@ export function ExplanationCard({
             lang={sourceLang}
             size="md"
             tone={isPopup ? "brand" : "subtle"}
+            returnTo={isPopup ? "popup" : "main"}
           />
         </div>
       </div>
@@ -75,7 +77,10 @@ export function ExplanationCard({
               <div key={`${idiom.expression}-${idx}`} className="flex flex-col gap-[5px]">
                 <div className="flex flex-wrap items-center gap-[8px]">
                   <span className="size-[7px] shrink-0 rounded-full bg-[var(--clair-bg-saffron-solid)]" />
-                  <span className="text-[13px] font-semibold leading-[18px] tracking-[-0.1px] text-[var(--clair-text-primary)]">
+                  <span
+                    dir="auto"
+                    className="text-[13px] font-semibold leading-[18px] tracking-[-0.1px] text-[var(--clair-text-primary)]"
+                  >
                     {idiom.expression}
                   </span>
                   <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-saffron)]">
@@ -130,6 +135,7 @@ export function ExplanationCard({
               <div key={idx} className="flex items-center justify-between gap-[12px]">
                 <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
                   <p
+                    dir="auto"
                     className={
                       isPopup
                         ? "break-words text-[12px] leading-[18px] text-[var(--clair-text-primary)]"

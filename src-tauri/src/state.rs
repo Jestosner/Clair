@@ -52,6 +52,7 @@ pub struct AppState {
     pub audio: Arc<AudioService>,
     popup_pinned: AtomicBool,
     latest_lookup: Mutex<LookupSnapshot>,
+    clips_return_target: Mutex<String>,
 }
 
 impl AppState {
@@ -71,6 +72,7 @@ impl AppState {
             audio,
             popup_pinned: AtomicBool::new(false),
             latest_lookup: Mutex::new(LookupSnapshot::Idle),
+            clips_return_target: Mutex::new("main".to_owned()),
         }
     }
 
@@ -94,5 +96,23 @@ impl AppState {
         if let Ok(mut guard) = self.latest_lookup.lock() {
             *guard = snapshot;
         }
+    }
+
+    pub fn set_clips_return_target(&self, target: &str) {
+        if let Ok(mut guard) = self.clips_return_target.lock() {
+            let normalized = if target.eq_ignore_ascii_case("popup") {
+                "popup"
+            } else {
+                "main"
+            };
+            normalized.clone_into(&mut guard);
+        }
+    }
+
+    #[must_use]
+    pub fn clips_return_target(&self) -> String {
+        self.clips_return_target
+            .lock()
+            .map_or_else(|_| "main".to_owned(), |guard| guard.clone())
     }
 }

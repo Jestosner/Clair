@@ -129,13 +129,20 @@ impl Storage for SqliteStorage {
         )
         .map_err(map_db_err)?;
 
+        let history_lang = entry
+            .explanation
+            .detected_language
+            .as_ref()
+            .filter(|lang| !lang.is_auto())
+            .unwrap_or(entry.source_lang);
+
         tx.execute(
             "INSERT INTO lookup_history (
                  source_lang, target_lang, phrase, normalized_phrase, context,
                  explanation_json, created_at
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
-                entry.source_lang.as_str(),
+                history_lang.as_str(),
                 entry.target_lang.as_str(),
                 entry.phrase,
                 entry.normalized_phrase,
@@ -761,6 +768,7 @@ mod tests {
 
     fn sample_explanation() -> Explanation {
         Explanation {
+            detected_language: Some(LanguageCode::french()),
             meaning: "To stand someone up".to_owned(),
             literal_translation: Some("To put down a rabbit".to_owned()),
             idioms: vec![IdiomNote {

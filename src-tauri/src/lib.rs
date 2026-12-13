@@ -111,6 +111,11 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            // Closing the Real Clips viewer stops audio playback and returns to Clair seamlessly.
+            ("clips", WindowEvent::CloseRequested { api, .. }) => {
+                api.prevent_close();
+                commands::close_clips_and_return(window.app_handle());
+            }
             // Clicking outside an unpinned Lookup Popup dismisses it cleanly.
             ("popup", WindowEvent::Focused(false)) => {
                 let state = window.state::<AppState>();
@@ -127,6 +132,9 @@ pub fn run() {
             commands::set_popup_pinned,
             commands::hide_popup,
             commands::hide_companion_window,
+            commands::minimize_companion_window,
+            commands::toggle_maximize_companion_window,
+            commands::is_companion_maximized,
             commands::open_companion_window,
             commands::open_companion_tab,
             commands::open_popup_window,

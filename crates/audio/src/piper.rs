@@ -39,7 +39,11 @@ impl LocalPiperTts {
     #[must_use]
     pub fn status(&self, source_lang: &LanguageCode) -> PiperStatus {
         let binary = self.find_piper_binary();
-        let model = self.find_voice_model(source_lang);
+        let model = if source_lang.is_auto() && self.voices_dir.is_dir() {
+            find_matching_onnx(&self.voices_dir, "")
+        } else {
+            self.find_voice_model(source_lang)
+        };
         PiperStatus {
             binary_found: binary.is_some(),
             voice_model_found: model.is_some(),
@@ -161,7 +165,7 @@ impl LocalPiperTts {
     }
 
     fn find_voice_model(&self, source_lang: &LanguageCode) -> Option<PathBuf> {
-        if !self.voices_dir.is_dir() {
+        if !self.voices_dir.is_dir() || source_lang.is_auto() {
             return None;
         }
         let lang_prefix = format!("{}_", source_lang.as_str().to_ascii_lowercase());

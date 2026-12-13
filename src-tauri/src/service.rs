@@ -5,8 +5,8 @@ use clair_ai_gemini::{
     FallbackAiProvider, GeminiConfig, GeminiProvider, GroqConfig, GroqProvider, ProviderEntry,
 };
 use clair_core::{
-    AppSettings, CoreError, ExplainRequest, Explanation, NewLookupRecord, PrimaryAiProvider,
-    normalize_phrase, validate_selection,
+    AppSettings, CoreError, ExplainRequest, Explanation, LanguageCode, NewLookupRecord,
+    PrimaryAiProvider, normalize_phrase, resolve_detected_language, validate_selection,
 };
 use clair_platform_win::{GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET};
 
@@ -41,22 +41,28 @@ pub async fn perform_lookup(
         .is_some_and(|s| !s.trim().is_empty());
     let allow_cache = !options.force_refresh && !has_extra_context && !has_follow_up;
 
-    let existing_card_id = state
-        .storage
-        .find_card_by_normalized(&normalized, &settings.source_lang)?
-        .map(|card| card.id.to_string());
+    let cache_source_lang = LanguageCode::auto();
 
     if allow_cache
-        && let Some(cached) = state.storage.get_cached_explanation(
+        && let Some(mut cached) = state.storage.get_cached_explanation(
             &normalized,
-            &settings.source_lang,
+            &cache_source_lang,
             &settings.target_lang,
         )?
     {
+        let detected_lang = resolve_detected_language(&phrase, &cached);
+        if cached.detected_language.is_none() && !detected_lang.is_auto() {
+            cached.detected_language = Some(detected_lang.clone());
+        }
+        let existing_card_id = state
+            .storage
+            .find_card_by_normalized(&normalized, &detected_lang)?
+            .map(|card| card.id.to_string());
+
         return Ok(LookupResult {
             phrase,
             normalized_phrase: normalized,
-            source_lang: settings.source_lang,
+            source_lang: detected_lang,
             target_lang: settings.target_lang,
             context: options.context,
             explanation: cached,
@@ -69,14 +75,24 @@ pub async fn perform_lookup(
     let chain = build_provider_chain(state, &settings)?;
     let request = ExplainRequest {
         phrase: phrase.clone(),
-        source_lang: settings.source_lang.clone(),
+        source_lang: LanguageCode::auto(),
         target_lang: settings.target_lang.clone(),
         context: options.context.clone(),
         follow_up_question: options.follow_up_question,
         previous_explanation: options.previous_explanation,
     };
 
-    let (explanation, provider_used) = chain.explain_with_source(&request).await?;
+    let (mut explanation, provider_used) = chain.explain_with_source(&request).await?;
+    let detected_lang = resolve_detected_language(&phrase, &explanation);
+    if !detected_lang.is_auto() {
+        explanation.detected_language = Some(detected_lang.clone());
+    }
+
+    let existing_card_id = state
+        .storage
+        .find_card_by_normalized(&normalized, &detected_lang)?
+        .map(|card| card.id.to_string());
+
     let now = Utc::now();
 
     // Only overwrite the canonical phrase cache when this isn't a one-off follow-up question.
@@ -84,7 +100,7 @@ pub async fn perform_lookup(
         state.storage.put_cached_explanation(&NewLookupRecord {
             phrase: &phrase,
             normalized_phrase: &normalized,
-            source_lang: &settings.source_lang,
+            source_lang: &cache_source_lang,
             target_lang: &settings.target_lang,
             context: options.context.as_deref(),
             explanation: &explanation,
@@ -95,7 +111,7 @@ pub async fn perform_lookup(
     Ok(LookupResult {
         phrase,
         normalized_phrase: normalized,
-        source_lang: settings.source_lang,
+        source_lang: detected_lang,
         target_lang: settings.target_lang,
         context: options.context,
         explanation,
@@ -316,6 +332,7 @@ mod tests {
         let fr = LanguageCode::french();
         let en = LanguageCode::english();
         let exp = Explanation {
+            detected_language: Some(fr.clone()),
             meaning: "To feel down".to_owned(),
             literal_translation: Some("To have the cockroach".to_owned()),
             idioms: vec![],
@@ -324,11 +341,12 @@ mod tests {
             examples: vec![],
         };
 
+        let auto = LanguageCode::auto();
         storage
             .put_cached_explanation(&NewLookupRecord {
                 phrase: "Avoir le cafard",
                 normalized_phrase: "avoir le cafard",
-                source_lang: &fr,
+                source_lang: &auto,
                 target_lang: &en,
                 context: None,
                 explanation: &exp,
