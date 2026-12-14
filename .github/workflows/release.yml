@@ -35,7 +35,27 @@ jobs:
         working-directory: ui
         run: npm ci
 
-      - name: Build Tauri Windows installers (.exe & .msi)
+      - name: Remove stale draft for tag (if any)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+          }
+          $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:REPO/releases?per_page=30" -Headers $headers
+          foreach ($rel in $releases) {
+            if ($rel.draft -eq $true -and $rel.tag_name -eq $env:TAG_NAME) {
+              Write-Host "Deleting stale draft release id=$($rel.id) for $env:TAG_NAME"
+              Invoke-RestMethod -Method Delete -Uri "https://api.github.com/repos/$env:REPO/releases/$($rel.id)" -Headers $headers
+            }
+          }
+
+      - name: Build & publish Tauri Windows installers (.exe & .msi)
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -44,6 +64,16 @@ jobs:
           tauriScript: "npx --prefix ui tauri"
           tagName: ${{ github.ref_name }}
           releaseName: "Clair ${{ github.ref_name }}"
-          releaseBody: "Local-first Windows release of Clair (NSIS `.exe` and `.msi` installers)."
-          releaseDraft: true
+          releaseBody: |
+            ## Clair ${{ github.ref_name }} (Windows x64)
+
+            ### Recommended Download
+            - **`Clair_*_x64-setup.exe`** — Per-user NSIS installer (no admin prompt required, Start Menu & Desktop shortcuts, clean Windows Apps uninstaller with optional **"Delete app data"** cleanup).
+            - **`Clair_*_x64_en-US.msi`** — Standard Windows MSI package.
+
+            ### Highlights in v1.0.1
+            - **Fixed Groq API models & added `qwen/qwen3.8-27b` (default):** Replaced decommissioned Groq Llama 3.x / Mixtral presets with active `qwen/qwen3.8-27b`, `openai/gpt-oss-120b`, and `openai/gpt-oss-20b`, added automatic Groq failover + live `/v1/models` refresh, and hardened reasoning/JSON parsing.
+            - **One-click in-app offline neural voice installer:** Download Piper neural voices (French, Arabic, English, Spanish, German, Italian) directly inside **Settings → Human Pronunciation & Offline Voice** with a live progress bar — no PowerShell script needed.
+            - **Clean Windows uninstaller:** Checking **"Delete app data"** during uninstall cleanly removes `%APPDATA%\Clair` (while keeping flashcards intact when unchecked or upgrading).
+          releaseDraft: false
           prerelease: false
