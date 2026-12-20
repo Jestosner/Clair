@@ -4,20 +4,12 @@ import {
   ChevronDown,
   Download,
   KeyRound,
-  Loader2,
   RefreshCw,
-  Trash2,
   Zap,
 } from "lucide-react";
 
 import { clairApi, downloadTextFile, parseCommandError } from "../lib/api";
-import type {
-  ApiKeyStatus,
-  AppSettings,
-  AudioStatus,
-  PrimaryAiProvider,
-  VoiceInstallProgress,
-} from "../types/clair";
+import type { ApiKeyStatus, AppSettings, PrimaryAiProvider } from "../types/clair";
 import { LANGUAGE_OPTIONS } from "../types/clair";
 import { ToggleSwitch } from "./BrandMark";
 
@@ -44,24 +36,17 @@ function formatGroqModelLabel(modelId: string): string {
   return GROQ_MODEL_LABELS[modelId] ?? modelId;
 }
 
-function formatMegabytes(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [keyStatus, setKeyStatus] = useState<ApiKeyStatus | null>(null);
   const [groqKeyStatus, setGroqKeyStatus] = useState<ApiKeyStatus | null>(null);
-  const [audioStatus, setAudioStatus] = useState<AudioStatus | null>(null);
   const [liveGroqModels, setLiveGroqModels] = useState<string[]>([]);
   const [loadingGroqModels, setLoadingGroqModels] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [groqKeyInput, setGroqKeyInput] = useState("");
   const [fallbackModelsInput, setFallbackModelsInput] = useState("");
-  const [selectedVoiceLang, setSelectedVoiceLang] = useState("fr");
-  const [installingVoice, setInstallingVoice] = useState(false);
-  const [removingVoice, setRemovingVoice] = useState(false);
-  const [voiceProgress, setVoiceProgress] = useState<VoiceInstallProgress | null>(null);
+  const [csvDoneLabel, setCsvDoneLabel] = useState<string | null>(null);
+  const [jsonDoneLabel, setJsonDoneLabel] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -91,14 +76,12 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       clairApi.getSettings(),
       clairApi.getApiKeyStatus(),
       clairApi.getGroqApiKeyStatus(),
-      clairApi.getAudioStatus(),
     ])
-      .then(([s, k, gk, a]) => {
+      .then(([s, k, gk]) => {
         setSettings(s);
         setFallbackModelsInput(s.gemini_fallback_models.join(", "));
         setKeyStatus(k);
         setGroqKeyStatus(gk);
-        setAudioStatus(a);
         setDirty(false);
         if (gk.configured) {
           void refreshLiveGroqModels(false);
@@ -108,18 +91,6 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         setNotice({ kind: "err", text: parseCommandError(err).message });
       });
   }, [refreshLiveGroqModels]);
-
-  useEffect(() => {
-    const unlistenPromise = clairApi
-      .onVoiceInstallProgress((progress) => {
-        setVoiceProgress(progress);
-      })
-      .catch(() => () => {});
-
-    return () => {
-      void unlistenPromise.then((unlisten) => unlisten());
-    };
-  }, []);
 
   const patchSettings = (patch: Partial<AppSettings>) => {
     setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
@@ -142,8 +113,6 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       setSettings(saved);
       setFallbackModelsInput(saved.gemini_fallback_models.join(", "));
       setDirty(false);
-      const nextAudio = await clairApi.getAudioStatus();
-      setAudioStatus(nextAudio);
       onSettingsSaved();
       setNotice({ kind: "ok", text: "Preferences saved." });
     } catch (err) {
@@ -197,65 +166,15 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
     }
   };
 
-  const handleClearAudioCache = async () => {
-    try {
-      const nextCache = await clairApi.clearAudioCache();
-      setAudioStatus((prev) => (prev ? { ...prev, cache: nextCache } : null));
-      setNotice({ kind: "ok", text: "Cleared local pronunciation audio cache." });
-    } catch (err) {
-      setNotice({ kind: "err", text: parseCommandError(err).message });
-    }
-  };
-
-  const handleInstallVoice = async () => {
-    if (installingVoice || removingVoice) return;
-    setInstallingVoice(true);
-    setVoiceProgress({
-      lang: selectedVoiceLang,
-      stage: "Preparing download…",
-      downloadedBytes: 0,
-      totalBytes: null,
-      percent: 2,
-    });
-    setNotice(null);
-    try {
-      const updated = await clairApi.installVoiceModel(selectedVoiceLang);
-      setAudioStatus(updated);
-      const installedEntry = updated.piper.availableVoices.find(
-        (v) => v.lang === selectedVoiceLang,
-      );
-      setNotice({
-        kind: "ok",
-        text: `${installedEntry?.label ?? selectedVoiceLang.toUpperCase()} offline voice installed and ready.`,
-      });
-    } catch (err) {
-      setNotice({ kind: "err", text: parseCommandError(err).message });
-    } finally {
-      setInstallingVoice(false);
-      setVoiceProgress(null);
-    }
-  };
-
-  const handleRemoveVoice = async (lang: string) => {
-    if (installingVoice || removingVoice) return;
-    setRemovingVoice(true);
-    try {
-      const updated = await clairApi.removeVoiceModel(lang);
-      setAudioStatus(updated);
-      setNotice({ kind: "ok", text: `Removed offline voice (${lang.toUpperCase()}).` });
-    } catch (err) {
-      setNotice({ kind: "err", text: parseCommandError(err).message });
-    } finally {
-      setRemovingVoice(false);
-    }
-  };
-
   const handleExportCsv = async () => {
     try {
       const csv = await clairApi.exportCardsAnkiCsv();
       const date = new Date().toISOString().slice(0, 10);
-      downloadTextFile(`clair-anki-${date}.csv`, csv, "text/csv;charset=utf-8");
-      setNotice({ kind: "ok", text: "Downloaded Anki CSV export." });
+      const filename = `clair-anki-${date}.csv`;
+      downloadTextFile(filename, csv, "text/csv;charset=utf-8");
+      setCsvDoneLabel(filename);
+      setNotice({ kind: "ok", text: `Exported ${filename}` });
+      setTimeout(() => setCsvDoneLabel(null), 3500);
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
     }
@@ -265,8 +184,11 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
     try {
       const json = await clairApi.exportCardsJson();
       const date = new Date().toISOString().slice(0, 10);
-      downloadTextFile(`clair-backup-${date}.json`, json, "application/json;charset=utf-8");
-      setNotice({ kind: "ok", text: "Downloaded JSON backup." });
+      const filename = `clair-backup-${date}.json`;
+      downloadTextFile(filename, json, "application/json;charset=utf-8");
+      setJsonDoneLabel(filename);
+      setNotice({ kind: "ok", text: `Exported ${filename}` });
+      setTimeout(() => setJsonDoneLabel(null), 3500);
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
     }
@@ -293,13 +215,6 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
   const modelOptions = activeModels.includes(activeModelValue)
     ? activeModels
     : [activeModelValue, ...activeModels];
-
-  const availableVoices = audioStatus?.piper.availableVoices ?? [];
-  const installedCatalogVoices = availableVoices.filter((v) => v.installed);
-  const selectedVoiceSpec = availableVoices.find((v) => v.lang === selectedVoiceLang);
-  const piperActive = Boolean(
-    audioStatus?.piper.binaryFound && audioStatus?.piper.voiceModelFound,
-  );
 
   return (
     <div className="flex flex-col gap-[10px] px-[40px] pt-[2px] pb-[24px]">
@@ -413,6 +328,17 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
               ariaLabel="Gentle daily review notification"
             />
           </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-[12px]">
+          <span className="text-[12px] leading-[18px] text-[var(--clair-text-primary)]">
+            Automatically download &amp; install updates when available
+          </span>
+          <ToggleSwitch
+            checked={settings.auto_update_enabled}
+            onChange={(checked) => patchSettings({ auto_update_enabled: checked })}
+            ariaLabel="Automatically download and install updates"
+          />
         </div>
       </section>
 
@@ -624,131 +550,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         )}
       </section>
 
-      {/* 4. HUMAN PRONUNCIATION & OFFLINE VOICE (1-Click In-App Installer) */}
-      <section className="flex flex-col gap-[8px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[11px]">
-        <div className="flex flex-wrap items-center justify-between gap-[8px]">
-          <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
-            HUMAN PRONUNCIATION &amp; OFFLINE VOICE
-          </h2>
-          <div className="flex items-center gap-[6px]">
-            <span
-              className={`rounded-[6px] px-[8px] py-[2px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-primary)] ${
-                piperActive
-                  ? "bg-[var(--clair-bg-emerald-soft)]"
-                  : "bg-[var(--clair-bg-saffron-soft)]"
-              }`}
-            >
-              {piperActive
-                ? `${audioStatus?.piper.installedVoices.length ?? 1} offline ${
-                    (audioStatus?.piper.installedVoices.length ?? 1) === 1 ? "voice" : "voices"
-                  } ready`
-                : "Offline voice: Not installed"}
-            </span>
-            <button
-              type="button"
-              disabled={!audioStatus || audioStatus.cache.clipCount === 0}
-              onClick={() => void handleClearAudioCache()}
-              title={
-                audioStatus
-                  ? `${audioStatus.cache.clipCount} cached clips (${(audioStatus.cache.totalBytes / 1024).toFixed(1)} KB)`
-                  : "Clear cached pronunciation audio"
-              }
-              className="rounded-[6px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[8px] py-[2px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-secondary)] transition-colors hover:border-[var(--clair-border-rose)] hover:text-[var(--clair-text-rose)] disabled:opacity-45"
-            >
-              Clear cache
-            </button>
-          </div>
-        </div>
-
-        <p className="text-[11px] leading-[15px] text-[var(--clair-text-muted)]">
-          Download studio-quality offline neural voices directly inside Clair — zero scripts or
-          API tokens required.
-        </p>
-
-        {/* One-Click Voice Picker + Install / Remove Action */}
-        <div className="flex items-center gap-[8px]">
-          <div className="relative h-[38px] min-w-0 flex-1">
-            <select
-              aria-label="Offline neural voice language"
-              value={selectedVoiceLang}
-              disabled={installingVoice}
-              onChange={(e) => setSelectedVoiceLang(e.target.value)}
-              className="h-full w-full appearance-none rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] pr-[30px] pl-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none disabled:opacity-60"
-            >
-              {availableVoices.map((voice) => (
-                <option key={voice.lang} value={voice.lang}>
-                  {voice.label} · ~{voice.sizeMb} MB{voice.installed ? " ✓ Installed" : ""}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute top-1/2 right-[12px] size-[15px] -translate-y-1/2 text-[var(--clair-text-muted)]" />
-          </div>
-
-          {selectedVoiceSpec?.installed && audioStatus?.piper.binaryFound ? (
-            <button
-              type="button"
-              disabled={removingVoice || installingVoice}
-              onClick={() => void handleRemoveVoice(selectedVoiceSpec.lang)}
-              className="inline-flex h-[38px] shrink-0 items-center gap-[6px] rounded-[10px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-secondary)] transition-colors hover:border-[var(--clair-border-rose)] hover:text-[var(--clair-text-rose)] disabled:opacity-50"
-            >
-              <Trash2 className="size-[13px]" />
-              {removingVoice ? "Removing…" : "Remove"}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={installingVoice || removingVoice}
-              onClick={() => void handleInstallVoice()}
-              className="inline-flex h-[38px] shrink-0 items-center gap-[6px] rounded-[10px] bg-[var(--clair-bg-brand-solid)] px-[14px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)] disabled:opacity-60"
-            >
-              {installingVoice ? (
-                <Loader2 className="size-[13px] animate-spin" />
-              ) : (
-                <Download className="size-[13px]" />
-              )}
-              {installingVoice ? "Installing…" : "Download voice"}
-            </button>
-          )}
-        </div>
-
-        {/* Live Download Progress Bar */}
-        {installingVoice && voiceProgress && (
-          <div className="flex flex-col gap-[4px] pt-[2px]">
-            <div className="flex items-center justify-between text-[10px] font-medium leading-[14px] text-[var(--clair-text-secondary)]">
-              <span>{voiceProgress.stage}</span>
-              <span>
-                {voiceProgress.totalBytes
-                  ? `${formatMegabytes(voiceProgress.downloadedBytes)} / ${formatMegabytes(voiceProgress.totalBytes)} · `
-                  : ""}
-                {voiceProgress.percent}%
-              </span>
-            </div>
-            <div className="h-[6px] w-full overflow-hidden rounded-full bg-[var(--clair-bg-subtle)]">
-              <div
-                className="h-full rounded-full bg-[var(--clair-bg-brand-solid)] transition-[width] duration-150"
-                style={{ width: `${Math.max(4, voiceProgress.percent)}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Installed Voice Pills */}
-        {installedCatalogVoices.length > 0 && (
-          <div className="flex flex-wrap items-center gap-[6px] pt-[2px]">
-            {installedCatalogVoices.map((voice) => (
-              <span
-                key={voice.lang}
-                className="inline-flex items-center gap-[4px] rounded-[6px] bg-[var(--clair-bg-emerald-soft)] px-[8px] py-[2px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-emerald)]"
-              >
-                <Check className="size-[10px]" />
-                {voice.label}
-              </span>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* 5. DATA & BACKUPS */}
+      {/* 4. DATA & BACKUPS */}
       <section className="flex flex-col gap-[5px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[11px]">
         <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
           DATA &amp; BACKUPS
@@ -756,23 +558,55 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         <p className="text-[11px] leading-[15px] text-[var(--clair-text-muted)]">
           All flashcards and history stay locally. Export anytime for Anki or backups.
         </p>
-        <div className="flex items-center gap-[6px] pt-[4px]">
+        <div className="flex flex-wrap items-center gap-[8px] pt-[4px]">
           <button
             type="button"
             onClick={() => void handleExportCsv()}
-            className="inline-flex items-center gap-[6px] rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-primary)] transition-colors hover:bg-[var(--clair-bg-subtle)]"
+            className={`inline-flex items-center gap-[6px] rounded-[8px] border px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors ${
+              csvDoneLabel
+                ? "border-[var(--clair-border-emerald)] bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
+                : "border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
+            }`}
           >
-            <Download className="size-[13px]" />
-            Export CSV
+            {csvDoneLabel ? (
+              <>
+                <Check className="size-[13px]" />
+                Done!
+              </>
+            ) : (
+              <>
+                <Download className="size-[13px]" />
+                Export CSV
+              </>
+            )}
           </button>
           <button
             type="button"
             onClick={() => void handleExportJson()}
-            className="inline-flex items-center gap-[6px] rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-primary)] transition-colors hover:bg-[var(--clair-bg-subtle)]"
+            className={`inline-flex items-center gap-[6px] rounded-[8px] border px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors ${
+              jsonDoneLabel
+                ? "border-[var(--clair-border-emerald)] bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
+                : "border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
+            }`}
           >
-            <Download className="size-[13px]" />
-            JSON
+            {jsonDoneLabel ? (
+              <>
+                <Check className="size-[13px]" />
+                Done!
+              </>
+            ) : (
+              <>
+                <Download className="size-[13px]" />
+                JSON
+              </>
+            )}
           </button>
+          {(csvDoneLabel || jsonDoneLabel) && (
+            <span className="inline-flex items-center gap-[4px] text-[11px] font-medium text-[var(--clair-text-emerald)]">
+              <Check className="size-[12px]" />
+              Saved {csvDoneLabel ?? jsonDoneLabel}
+            </span>
+          )}
         </div>
       </section>
     </div>

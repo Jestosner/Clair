@@ -322,6 +322,7 @@ pub struct StudyStats {
 }
 
 /// User-configurable application settings (persisted in SQLite; API keys live in Credential Manager).
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub source_lang: LanguageCode,
@@ -340,6 +341,12 @@ pub struct AppSettings {
     pub start_minimized: bool,
     pub daily_reminder_enabled: bool,
     pub daily_reminder_hour: u8,
+    #[serde(default = "default_true")]
+    pub auto_update_enabled: bool,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 fn default_gemini_fallback_models() -> Vec<String> {
@@ -368,6 +375,7 @@ impl Default for AppSettings {
             start_minimized: false,
             daily_reminder_enabled: false,
             daily_reminder_hour: 20,
+            auto_update_enabled: true,
         }
     }
 }
@@ -421,6 +429,7 @@ mod tests {
         assert_eq!(settings.groq_model, "qwen/qwen3.8-27b");
         assert_eq!(settings.max_selection_chars, 1_500);
         assert!(!settings.daily_reminder_enabled);
+        assert!(settings.auto_update_enabled);
     }
 
     #[test]

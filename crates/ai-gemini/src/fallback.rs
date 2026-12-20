@@ -10,7 +10,7 @@ pub struct ProviderEntry {
 }
 
 /// Ordered failover chain across multiple models/providers (e.g. `gemini-4-hydrogen` ->
-/// `gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `groq:llama-3.3-70b-versatile`).
+/// `gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `groq:qwen/qwen3.8-27b`).
 ///
 /// Whenever a provider hits `429` rate limits, `503` high traffic, timeouts, or model errors,
 /// Clair logs the failover and immediately tries the next provider in the chain.

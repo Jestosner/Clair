@@ -1,11 +1,14 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use clair_audio::AudioService;
 use clair_core::{Explanation, LanguageCode, Scheduler, SecretStore, SelectionCapturer, Storage};
+use clair_ocr::LocalOcrService;
+use clair_platform_win::CapturedMonitor;
 use serde::Serialize;
 
 use crate::error::CommandError;
+use crate::updater::UpdateStatus;
 
 /// Complete explanation payload shared between Rust and the Lookup Popup UI.
 #[derive(Debug, Clone, Serialize)]
@@ -43,6 +46,13 @@ pub enum LookupSnapshot {
     },
 }
 
+/// Active Screen OCR snapshot held while the user drags a selection box on the overlay.
+#[derive(Debug, Clone)]
+pub struct OcrSession {
+    pub monitor: CapturedMonitor,
+    pub preview_data_url: String,
+}
+
 /// Shared application state managed by Tauri (`Send + Sync`).
 pub struct AppState {
     pub storage: Arc<dyn Storage>,
@@ -50,16 +60,22 @@ pub struct AppState {
     pub capturer: Arc<dyn SelectionCapturer>,
     pub secrets: Arc<dyn SecretStore>,
     pub audio: Arc<AudioService>,
+    pub ocr: Arc<LocalOcrService>,
     popup_pinned: AtomicBool,
+    popup_idle_gen: AtomicU64,
     voice_install_active: AtomicBool,
+    ocr_install_active: AtomicBool,
+    update_check_active: AtomicBool,
     latest_lookup: Mutex<LookupSnapshot>,
     clips_return_target: Mutex<String>,
+    ocr_session: Mutex<Option<OcrSession>>,
+    update_status: Mutex<UpdateStatus>,
 }
 
-/// RAII guard resetting `voice_install_active` when a voice download finishes or errors.
-pub struct VoiceInstallGuard<'a>(&'a AtomicBool);
+/// RAII guard resetting an [`AtomicBool`] flag when an async operation finishes or errors.
+pub struct FlagGuard<'a>(&'a AtomicBool);
 
-impl Drop for VoiceInstallGuard<'_> {
+impl Drop for FlagGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
@@ -73,6 +89,7 @@ impl AppState {
         capturer: Arc<dyn SelectionCapturer>,
         secrets: Arc<dyn SecretStore>,
         audio: Arc<AudioService>,
+        ocr: Arc<LocalOcrService>,
     ) -> Self {
         Self {
             storage,
@@ -80,19 +97,81 @@ impl AppState {
             capturer,
             secrets,
             audio,
+            ocr,
             popup_pinned: AtomicBool::new(false),
+            popup_idle_gen: AtomicU64::new(0),
             voice_install_active: AtomicBool::new(false),
+            ocr_install_active: AtomicBool::new(false),
+            update_check_active: AtomicBool::new(false),
             latest_lookup: Mutex::new(LookupSnapshot::Idle),
             clips_return_target: Mutex::new("main".to_owned()),
+            ocr_session: Mutex::new(None),
+            update_status: Mutex::new(UpdateStatus::default()),
         }
     }
 
     #[must_use]
-    pub fn try_begin_voice_install(&self) -> Option<VoiceInstallGuard<'_>> {
+    pub fn try_begin_voice_install(&self) -> Option<FlagGuard<'_>> {
         self.voice_install_active
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
-            .map(|_| VoiceInstallGuard(&self.voice_install_active))
+            .map(|_| FlagGuard(&self.voice_install_active))
+    }
+
+    #[must_use]
+    pub fn try_begin_ocr_install(&self) -> Option<FlagGuard<'_>> {
+        self.ocr_install_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| FlagGuard(&self.ocr_install_active))
+    }
+
+    #[must_use]
+    pub fn try_begin_update_check(&self) -> Option<FlagGuard<'_>> {
+        self.update_check_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| FlagGuard(&self.update_check_active))
+    }
+
+    pub fn set_ocr_session(&self, session: Option<OcrSession>) {
+        if let Ok(mut guard) = self.ocr_session.lock() {
+            *guard = session;
+        }
+    }
+
+    #[must_use]
+    pub fn take_ocr_session(&self) -> Option<OcrSession> {
+        self.ocr_session
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
+    }
+
+    #[must_use]
+    pub fn ocr_preview_info(&self) -> Option<(String, u32, u32)> {
+        self.ocr_session.lock().ok().and_then(|guard| {
+            guard.as_ref().map(|s| {
+                (
+                    s.preview_data_url.clone(),
+                    s.monitor.width,
+                    s.monitor.height,
+                )
+            })
+        })
+    }
+
+    #[must_use]
+    pub fn get_update_status(&self) -> UpdateStatus {
+        self.update_status
+            .lock()
+            .map_or_else(|_| UpdateStatus::default(), |guard| guard.clone())
+    }
+
+    pub fn set_update_status(&self, status: UpdateStatus) {
+        if let Ok(mut guard) = self.update_status.lock() {
+            *guard = status;
+        }
     }
 
     #[must_use]
@@ -102,6 +181,17 @@ impl AppState {
 
     pub fn set_popup_pinned(&self, pinned: bool) {
         self.popup_pinned.store(pinned, Ordering::Relaxed);
+    }
+
+    /// Advances and returns the popup idle-eviction generation counter, invalidating any
+    /// previously scheduled idle-destroy timer.
+    pub fn bump_popup_idle_gen(&self) -> u64 {
+        self.popup_idle_gen.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    #[must_use]
+    pub fn current_popup_idle_gen(&self) -> u64 {
+        self.popup_idle_gen.load(Ordering::Acquire)
     }
 
     #[must_use]

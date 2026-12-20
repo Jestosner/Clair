@@ -6,30 +6,52 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  Package,
+  RefreshCw,
   Settings,
   X,
 } from "lucide-react";
 
 import { clairApi, type CompanionTab } from "../lib/api";
 import { useTheme } from "../lib/theme";
+import type { UpdateStatus } from "../types/clair";
 import { BrandLogoLockup } from "./BrandMark";
 import { DeckTab } from "./DeckTab";
+import { ExtrasTab } from "./ExtrasTab";
 import { HistoryTab } from "./HistoryTab";
 import { ReviewTab } from "./ReviewTab";
 import { SettingsTab } from "./SettingsTab";
+import { UpdatesTab } from "./UpdatesTab";
 
 const NAV_ITEMS: { id: CompanionTab; label: string; icon: typeof GraduationCap }[] = [
   { id: "review", label: "Review", icon: GraduationCap },
   { id: "deck", label: "Deck", icon: BookMarked },
   { id: "history", label: "History", icon: History },
+  { id: "extras", label: "Extras", icon: Package },
   { id: "settings", label: "Settings", icon: Settings },
+  { id: "updates", label: "Updates", icon: RefreshCw },
 ];
 
+function readInitialTab(): CompanionTab {
+  const raw = new URLSearchParams(window.location.search).get("tab")?.toLowerCase();
+  if (
+    raw === "deck" ||
+    raw === "history" ||
+    raw === "extras" ||
+    raw === "settings" ||
+    raw === "updates"
+  ) {
+    return raw;
+  }
+  return "review";
+}
+
 export function CompanionView() {
-  const [activeTab, setActiveTab] = useState<CompanionTab>("review");
+  const [activeTab, setActiveTab] = useState<CompanionTab>(readInitialTab);
   const [dueCount, setDueCount] = useState<number>(0);
   const [hotkey, setHotkey] = useState<string>("Ctrl+Alt+T");
   const [maximized, setMaximized] = useState<boolean>(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ status: "idle" });
   const { theme, toggleTheme } = useTheme();
 
   const refreshChrome = useCallback(async () => {
@@ -55,6 +77,11 @@ export function CompanionView() {
       .then(setMaximized)
       .catch(() => {});
 
+    void clairApi
+      .getUpdateStatus()
+      .then(setUpdateStatus)
+      .catch(() => {});
+
     const unlistenNavPromise = clairApi
       .onNavigateTab((tab) => {
         setActiveTab(tab);
@@ -64,6 +91,12 @@ export function CompanionView() {
     const unlistenCardsPromise = clairApi
       .onCardsChanged(() => {
         void refreshChrome();
+      })
+      .catch(() => () => {});
+
+    const unlistenUpdatePromise = clairApi
+      .onUpdateStatus((status) => {
+        setUpdateStatus(status);
       })
       .catch(() => () => {});
 
@@ -85,6 +118,7 @@ export function CompanionView() {
       window.removeEventListener("resize", onResize);
       void unlistenNavPromise.then((unlisten) => unlisten());
       void unlistenCardsPromise.then((unlisten) => unlisten());
+      void unlistenUpdatePromise.then((unlisten) => unlisten());
     };
   }, [refreshChrome]);
 
@@ -122,15 +156,22 @@ export function CompanionView() {
             <nav className="flex flex-col gap-[4px]" aria-label="Main navigation">
               {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
                 const active = activeTab === id;
+                const updateLit =
+                  id === "updates" &&
+                  (updateStatus.status === "available" ||
+                    updateStatus.status === "downloading" ||
+                    updateStatus.status === "installing");
                 return (
                   <button
                     key={id}
                     type="button"
                     onClick={() => setActiveTab(id)}
-                    className={`flex w-full items-center justify-between rounded-[12px] px-[10px] py-[8px] text-left transition-colors ${
-                      active
-                        ? "bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)]"
-                        : "text-[var(--clair-text-secondary)] hover:bg-[var(--clair-bg-subtle)]/60 hover:text-[var(--clair-text-primary)]"
+                    className={`flex w-full items-center justify-between rounded-[12px] border px-[10px] py-[8px] text-left transition-colors ${
+                      updateLit
+                        ? "border-[var(--clair-border-saffron)] bg-[var(--clair-bg-saffron-soft)] text-[var(--clair-text-saffron)] shadow-[0px_0px_5px_#e5b52147]"
+                        : active
+                          ? "border-transparent bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)]"
+                          : "border-transparent text-[var(--clair-text-secondary)] hover:bg-[var(--clair-bg-subtle)]/60 hover:text-[var(--clair-text-primary)]"
                     }`}
                   >
                     <span className="flex items-center gap-[10px]">
@@ -149,6 +190,12 @@ export function CompanionView() {
                       >
                         {dueCount}
                       </span>
+                    )}
+                    {updateLit && (
+                      <span
+                        aria-hidden="true"
+                        className="size-[8px] shrink-0 rounded-full bg-[var(--clair-bg-saffron-solid)] shadow-[0_0_8px_#e5b521]"
+                      />
                     )}
                   </button>
                 );
@@ -227,7 +274,14 @@ export function CompanionView() {
             )}
             {activeTab === "deck" && <DeckTab onCardsChanged={refreshChrome} />}
             {activeTab === "history" && <HistoryTab onCardSaved={refreshChrome} />}
+            {activeTab === "extras" && <ExtrasTab />}
             {activeTab === "settings" && <SettingsTab onSettingsSaved={refreshChrome} />}
+            {activeTab === "updates" && (
+              <UpdatesTab
+                updateStatus={updateStatus}
+                onUpdateStatusChange={setUpdateStatus}
+              />
+            )}
           </main>
         </div>
       </div>

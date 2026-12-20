@@ -9,6 +9,7 @@ import {
   MessageSquarePlus,
   Pin,
   PinOff,
+  ScanText,
   Send,
   Sparkles,
   X,
@@ -43,25 +44,30 @@ export function PopupView() {
   const [draft, setDraft] = useState<NewFlashcard | null>(null);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [saveError, setSaveError] = useState<CommandError | null>(null);
+  const [launchingOcr, setLaunchingOcr] = useState(false);
+
+  const handleStartOcr = async () => {
+    if (launchingOcr) return;
+    setLaunchingOcr(true);
+    try {
+      await clairApi.startScreenOcr();
+    } catch (err) {
+      setSnapshot({
+        status: "error",
+        phrase: null,
+        error: parseCommandError(err),
+      });
+    } finally {
+      setLaunchingOcr(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
-    void clairApi
-      .getLatestLookup()
-      .then((initial) => {
-        if (active) setSnapshot(initial);
-      })
-      .catch(() => {});
-
-    void clairApi
-      .getSettings()
-      .then((s) => {
-        if (active && s.hotkey) setHotkey(s.hotkey);
-      })
-      .catch(() => {});
 
     const unlistenPromise = clairApi
       .onLookupUpdated((next) => {
+        if (!active) return;
         setSnapshot(next);
         setSaveOpen(false);
         setSaveStatus("idle");
@@ -72,6 +78,24 @@ export function PopupView() {
         void clairApi.resizePopup(COMPACT_HEIGHT).catch(() => {});
       })
       .catch(() => () => {});
+
+    // Hydrate latest snapshot AFTER registering the listener so a lazily created popup never
+    // misses a fast cached lookup transition.
+    void unlistenPromise.then(() =>
+      clairApi
+        .getLatestLookup()
+        .then((initial) => {
+          if (active) setSnapshot(initial);
+        })
+        .catch(() => {}),
+    );
+
+    void clairApi
+      .getSettings()
+      .then((s) => {
+        if (active && s.hotkey) setHotkey(s.hotkey);
+      })
+      .catch(() => {});
 
     return () => {
       active = false;
@@ -265,6 +289,17 @@ export function PopupView() {
         <div className="flex items-center gap-[4px]">
           <button
             type="button"
+            disabled={launchingOcr}
+            onClick={() => void handleStartOcr()}
+            title="Scan unselectable text on screen (OCR)"
+            aria-label="Scan screen text with OCR"
+            className="inline-flex h-[26px] items-center gap-[4px] rounded-[8px] border border-[var(--clair-border-brand)] bg-[var(--clair-bg-brand-soft)] px-[7px] text-[11px] font-semibold text-[var(--clair-text-brand)] transition-colors hover:bg-[var(--clair-bg-brand-solid)] hover:text-[var(--clair-text-on-brand)] disabled:opacity-50"
+          >
+            <ScanText className="size-[13px]" />
+            <span>OCR</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void togglePin()}
             title={pinned ? "Unpin popup" : "Pin popup on top"}
             aria-label={pinned ? "Unpin popup" : "Pin popup"}
@@ -338,6 +373,15 @@ export function PopupView() {
                 Explain
               </button>
             </form>
+            <button
+              type="button"
+              disabled={launchingOcr}
+              onClick={() => void handleStartOcr()}
+              className="inline-flex w-full items-center justify-center gap-[7px] rounded-[10px] border border-[var(--clair-border-brand)] bg-[var(--clair-bg-brand-soft)] px-[14px] py-[8px] text-[12px] font-semibold text-[var(--clair-text-brand)] transition-colors hover:bg-[var(--clair-bg-brand-solid)] hover:text-[var(--clair-text-on-brand)] disabled:opacity-50"
+            >
+              <ScanText className="size-[14px]" />
+              {launchingOcr ? "Capturing screen…" : "Scan unselectable text on screen (OCR)"}
+            </button>
           </div>
         )}
 
@@ -386,6 +430,18 @@ export function PopupView() {
             </div>
 
             <div className="flex flex-wrap gap-[8px]">
+              {snapshot.error.code !== "ai_auth_missing" &&
+                snapshot.error.code !== "ai_auth_invalid" && (
+                  <button
+                    type="button"
+                    disabled={launchingOcr}
+                    onClick={() => void handleStartOcr()}
+                    className="inline-flex items-center gap-[6px] rounded-[8px] bg-[var(--clair-bg-brand-solid)] px-[12px] py-[6px] text-[12px] font-semibold text-[var(--clair-text-on-brand)] hover:bg-[var(--clair-bg-brand-hover)] disabled:opacity-50"
+                  >
+                    <ScanText className="size-[13px]" />
+                    {launchingOcr ? "Capturing…" : "Scan screen (OCR)"}
+                  </button>
+                )}
               {(snapshot.error.code === "ai_auth_missing" ||
                 snapshot.error.code === "ai_auth_invalid") && (
                 <button
@@ -394,6 +450,15 @@ export function PopupView() {
                   className="rounded-[8px] bg-[var(--clair-bg-brand-solid)] px-[12px] py-[6px] text-[12px] font-semibold text-[var(--clair-text-on-brand)] hover:bg-[var(--clair-bg-brand-hover)]"
                 >
                   Open Settings
+                </button>
+              )}
+              {snapshot.error.message.includes("Extras") && (
+                <button
+                  type="button"
+                  onClick={() => void clairApi.openCompanionTab("extras")}
+                  className="rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] py-[6px] text-[12px] font-semibold text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
+                >
+                  Manage OCR languages
                 </button>
               )}
               {snapshot.phrase && (

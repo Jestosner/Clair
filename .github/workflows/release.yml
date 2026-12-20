@@ -59,6 +59,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: .
           tauriScript: "npx --prefix ui tauri"
@@ -71,9 +73,17 @@ jobs:
             - **`Clair_*_x64-setup.exe`** — Per-user NSIS installer (no admin prompt required, Start Menu & Desktop shortcuts, clean Windows Apps uninstaller with optional **"Delete app data"** cleanup).
             - **`Clair_*_x64_en-US.msi`** — Standard Windows MSI package.
 
-            ### Highlights in v1.0.1
-            - **Fixed Groq API models & added `qwen/qwen3.8-27b` (default):** Replaced decommissioned Groq Llama 3.x / Mixtral presets with active `qwen/qwen3.8-27b`, `openai/gpt-oss-120b`, and `openai/gpt-oss-20b`, added automatic Groq failover + live `/v1/models` refresh, and hardened reasoning/JSON parsing.
-            - **One-click in-app offline neural voice installer:** Download Piper neural voices (French, Arabic, English, Spanish, German, Italian) directly inside **Settings → Human Pronunciation & Offline Voice** with a live progress bar — no PowerShell script needed.
-            - **Clean Windows uninstaller:** Checking **"Delete app data"** during uninstall cleanly removes `%APPDATA%\Clair` (while keeping flashcards intact when unchecked or upgrading).
+            ### Added
+            - **100% local on-device Screen OCR:** Drag over unselectable text in images, PDFs, or videos to extract text locally on CPU (`PP-OCRv5` mobile ONNX models via dynamically downloaded ONNX Runtime — zero screenshots sent to AI APIs) across Latin/European, Arabic (with RTL reordering), Chinese & Japanese, Cyrillic, and Korean scripts.
+            - **Dedicated Extras tab:** Centralizes optional offline downloads (**Screen OCR Languages** and **Human Pronunciation & Offline Voice**) so you only download the packs you use and keep installer and disk size minimal.
+            - **Dedicated Updates tab & signed auto-updater:** Check for updates, read release notes, and install cryptographically signed updates directly inside Clair (with GitHub Releases API fallback and live sidebar indicator dot).
+
+            ### Changed
+            - **Ultra-low idle background RAM:** Windows (`Studio`, `Popup`, `OCR`, `Real Clips`) are now created lazily on demand and destroyed when closed or idle, and idle OCR ONNX sessions unload automatically — cutting background tray RAM from ~300 MB down to ~15–25 MB with zero resident WebView2 processes.
+            - **Streamlined Settings:** Relocated offline voice management to **Extras** and update status checks to **Updates**.
+
+            ### Removed
+            - Removed image-to-AI vision uploads completely (Screen OCR now extracts text locally and routes through standard text lookup + SQLite cache).
+            - Removed static ONNX Runtime / `DirectML.dll` bundling from the app binary so the Windows installer stays lightweight.
           releaseDraft: false
           prerelease: false

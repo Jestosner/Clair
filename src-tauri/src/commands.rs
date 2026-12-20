@@ -1,18 +1,26 @@
 #![allow(clippy::needless_pass_by_value)]
 
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::Utc;
 use clair_ai_gemini::{DEFAULT_GROQ_BASE_URL, list_groq_chat_models};
 use clair_audio::{AudioCacheStats, AudioClip, PiperStatus};
 use clair_core::{
-    AppSettings, CardId, Explanation, Flashcard, LanguageCode, LookupHistoryEntry, NewFlashcard,
-    RatingPreview, ReviewRating, StudyStats, UpdateFlashcard, normalize_groq_model,
+    AppSettings, CardId, CoreError, Explanation, Flashcard, LanguageCode, LookupHistoryEntry,
+    NewFlashcard, RatingPreview, ReviewRating, StudyStats, UpdateFlashcard, normalize_groq_model,
 };
-use clair_platform_win::{GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET};
+use clair_ocr::{OcrScript, OcrStatus};
+use clair_platform_win::{
+    GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET, capture_active_monitor, crop_monitor_region,
+    encode_rgba_to_png,
+};
 use clair_storage_sqlite::export::{export_anki_csv, export_json};
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, Url, WebviewUrl,
-    WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, Url,
+    WebviewUrl, WebviewWindowBuilder,
 };
 use tauri_plugin_autostart::ManagerExt as _;
 use tracing::info;
@@ -20,8 +28,10 @@ use tracing::info;
 use crate::error::CommandError;
 use crate::hotkey::{self, register_hotkey};
 use crate::service::{LookupOptions, perform_lookup};
-use crate::state::{AppState, LookupResult, LookupSnapshot};
-use crate::tray::{refresh_tray_due_count, show_companion_window};
+use crate::state::{AppState, LookupResult, LookupSnapshot, OcrSession};
+use crate::tray::refresh_tray_due_count;
+use crate::updater::{self, UpdateStatus};
+use crate::windows;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +56,13 @@ pub struct ApiKeyStatus {
 pub struct AudioStatus {
     pub cache: AudioCacheStats,
     pub piper: PiperStatus,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearOcrResult {
+    pub status: OcrStatus,
+    pub runtime_locked_until_restart: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -100,17 +117,14 @@ pub fn set_popup_pinned(state: State<'_, AppState>, pinned: bool) {
 }
 
 #[tauri::command]
-pub fn hide_popup(app: AppHandle, state: State<'_, AppState>) {
-    state.set_popup_pinned(false);
-    if let Some(popup) = app.get_webview_window("popup") {
-        let _ = popup.hide();
-    }
+pub fn hide_popup(app: AppHandle) {
+    windows::hide_popup_and_schedule_eviction(&app);
 }
 
 #[tauri::command]
 pub fn hide_companion_window(app: AppHandle) {
     if let Some(main) = app.get_webview_window("main") {
-        let _ = main.hide();
+        let _ = main.close();
     }
 }
 
@@ -147,34 +161,37 @@ pub const EVENT_NAVIGATE_TAB: &str = "clair://navigate-tab";
 pub const EVENT_CARDS_CHANGED: &str = "clair://cards-changed";
 pub const EVENT_THEME_CHANGED: &str = "clair://theme-changed";
 pub const EVENT_VOICE_INSTALL_PROGRESS: &str = "clair://voice-install-progress";
+pub const EVENT_OCR_INSTALL_PROGRESS: &str = "clair://ocr-install-progress";
+pub const EVENT_OCR_SESSION_READY: &str = "clair://ocr-session-ready";
 
-#[tauri::command]
-pub fn open_companion_window(app: AppHandle) {
-    show_companion_window(&app);
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrPreviewPayload {
+    pub data_url: String,
+    pub width: u32,
+    pub height: u32,
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
-pub fn open_companion_tab(app: AppHandle, tab: String) {
-    show_companion_window(&app);
-    let normalized = match tab.trim().to_ascii_lowercase().as_str() {
-        "deck" => "deck",
-        "history" => "history",
-        "settings" => "settings",
-        _ => "review",
-    };
-    let _ = app.emit_to("main", EVENT_NAVIGATE_TAB, normalized);
+pub async fn open_companion_window(app: AppHandle) {
+    windows::ensure_companion_window(&app, None);
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
-pub fn open_popup_window(app: AppHandle, state: State<'_, AppState>) {
+pub async fn open_companion_tab(app: AppHandle, tab: String) {
+    windows::ensure_companion_window(&app, Some(&tab));
+}
+
+#[allow(clippy::unused_async)]
+#[tauri::command]
+pub async fn open_popup_window(app: AppHandle) {
+    let state = app.state::<AppState>();
     if matches!(state.get_latest_lookup(), LookupSnapshot::Error { .. }) {
         hotkey::publish_lookup(&app, &LookupSnapshot::Idle);
     }
-    if let Some(popup) = app.get_webview_window("popup") {
-        let _ = popup.center();
-        let _ = popup.show();
-        let _ = popup.set_focus();
-    }
+    windows::ensure_popup_window(&app, None);
 }
 
 #[tauri::command]
@@ -336,28 +353,13 @@ const CLIPS_TOOLBAR_INIT_SCRIPT: &str = r#"
 })();
 "#;
 
-/// Stops playback in the `clips` window, hides it cleanly, and returns focus to whichever
-/// Clair window (`popup` or `main`) opened it.
+/// Destroys the `clips` window to immediately free its `WebView2` renderer and stop playback,
+/// then returns focus to whichever Clair window (`popup` or `main`) opened it.
 pub fn close_clips_and_return(app: &AppHandle) {
     if let Some(clips) = app.get_webview_window("clips") {
-        if let Ok(blank) = Url::parse("about:blank") {
-            let _ = clips.navigate(blank);
-        }
-        let _ = clips.hide();
+        let _ = clips.destroy();
     }
-
-    let return_target = app
-        .try_state::<AppState>()
-        .map_or_else(|| "main".to_owned(), |s| s.clips_return_target());
-
-    if return_target == "popup"
-        && let Some(popup) = app.get_webview_window("popup")
-    {
-        let _ = popup.show();
-        let _ = popup.set_focus();
-        return;
-    }
-    show_companion_window(app);
+    windows::return_after_clips_closed(app);
 }
 
 /// Opens (or reuses) a dedicated first-party `WebView2` window directly on `YouGlish` with an
@@ -837,12 +839,388 @@ pub fn remove_voice_model(
     })
 }
 
-/// Opens strictly allowlisted HTTPS learning resources (`YouGlish`, Google AI Studio, or Groq) in the user's browser.
+/// Returns live local OCR runtime, detector, disk usage, and per-script installation status.
+#[tauri::command]
+pub fn get_ocr_status(state: State<'_, AppState>) -> OcrStatus {
+    state.ocr.status()
+}
+
+/// Downloads and installs the shared local OCR engine (if missing) plus the requested script pack
+/// into `%APPDATA%\Clair\ocr\`, emitting live progress over `clair://ocr-install-progress`.
+#[tauri::command]
+pub async fn install_ocr_language(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    lang: String,
+) -> Result<OcrStatus, CommandError> {
+    let Some(_guard) = state.try_begin_ocr_install() else {
+        return Err(CommandError::internal(
+            "An OCR download is already in progress — please wait for it to finish.",
+        ));
+    };
+
+    let script = OcrScript::parse(&lang).ok_or_else(|| {
+        CommandError::internal(format!(
+            "Unsupported OCR language pack '{lang}'; choose latin, arabic, cjk, cyrillic, or korean."
+        ))
+    })?;
+
+    let progress_app = app.clone();
+    let status = state
+        .ocr
+        .install_language(script, move |progress| {
+            let _ = progress_app.emit(EVENT_OCR_INSTALL_PROGRESS, &progress);
+        })
+        .await
+        .map_err(CommandError::from)?;
+
+    info!(script = script.label(), "installed local OCR language pack");
+    Ok(status)
+}
+
+/// Unloads and deletes an individual local OCR language pack to reclaim disk space.
+#[tauri::command]
+pub async fn remove_ocr_language(
+    state: State<'_, AppState>,
+    lang: String,
+) -> Result<OcrStatus, CommandError> {
+    let Some(_guard) = state.try_begin_ocr_install() else {
+        return Err(CommandError::internal(
+            "An OCR download is currently in progress — please wait for it to finish.",
+        ));
+    };
+
+    let script = OcrScript::parse(&lang).ok_or_else(|| {
+        CommandError::internal(format!("Unsupported OCR language pack '{lang}'."))
+    })?;
+
+    let status = state
+        .ocr
+        .remove_language(script)
+        .await
+        .map_err(CommandError::from)?;
+
+    info!(script = script.label(), "removed local OCR language pack");
+    Ok(status)
+}
+
+/// Unloads and deletes all local OCR language packs, detector, and (when unlocked) the ONNX runtime.
+#[tauri::command]
+pub async fn clear_ocr_models(state: State<'_, AppState>) -> Result<ClearOcrResult, CommandError> {
+    let Some(_guard) = state.try_begin_ocr_install() else {
+        return Err(CommandError::internal(
+            "An OCR download is currently in progress — please wait for it to finish.",
+        ));
+    };
+
+    let (status, runtime_locked_until_restart) = state
+        .ocr
+        .remove_all_models()
+        .await
+        .map_err(CommandError::from)?;
+
+    info!(
+        runtime_locked_until_restart,
+        "cleared local OCR models and runtime"
+    );
+    Ok(ClearOcrResult {
+        status,
+        runtime_locked_until_restart,
+    })
+}
+
+/// Captures the active monitor and opens a fullscreen borderless Screen OCR selection overlay.
+///
+/// MUST be `async fn` on Windows because `WebviewWindowBuilder::build()` deadlocks on the main thread.
+pub async fn launch_screen_ocr(app: AppHandle) -> Result<(), CommandError> {
+    if let Some(popup) = app.get_webview_window("popup") {
+        let _ = popup.hide();
+    }
+
+    // Allow Windows DWM to finish hiding the popup before snapping the screen buffer.
+    tokio::time::sleep(Duration::from_millis(140)).await;
+
+    let session = tauri::async_runtime::spawn_blocking(|| -> Result<OcrSession, CoreError> {
+        let monitor = capture_active_monitor()?;
+        let png = encode_rgba_to_png(&monitor.rgba, monitor.width, monitor.height)?;
+        let preview_data_url = format!("data:image/png;base64,{}", BASE64.encode(png));
+        Ok(OcrSession {
+            monitor,
+            preview_data_url,
+        })
+    })
+    .await
+    .map_err(|err| CommandError::internal(format!("screen capture task failed: {err}")))?
+    .map_err(CommandError::from)?;
+
+    let mon_x = session.monitor.x;
+    let mon_y = session.monitor.y;
+    let mon_w = session.monitor.width;
+    let mon_h = session.monitor.height;
+
+    app.state::<AppState>().set_ocr_session(Some(session));
+
+    if let Some(existing) = app.get_webview_window("ocr") {
+        let _ = existing.set_position(PhysicalPosition::new(mon_x, mon_y));
+        let _ = existing.set_size(PhysicalSize::new(mon_w, mon_h));
+        let _ = app.emit_to("ocr", EVENT_OCR_SESSION_READY, ());
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let overlay =
+        WebviewWindowBuilder::new(&app, "ocr", WebviewUrl::App("index.html?window=ocr".into()))
+            .title("Clair Screen OCR")
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .shadow(false)
+            .visible(false)
+            .build()
+            .map_err(|err| {
+                CommandError::internal(format!("failed to create Screen OCR overlay: {err}"))
+            })?;
+
+    let _ = overlay.set_position(PhysicalPosition::new(mon_x, mon_y));
+    let _ = overlay.set_size(PhysicalSize::new(mon_w, mon_h));
+    let _ = overlay.show();
+    let _ = overlay.set_focus();
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn start_screen_ocr(app: AppHandle) -> Result<(), CommandError> {
+    launch_screen_ocr(app).await
+}
+
+#[tauri::command]
+pub fn get_ocr_screenshot(state: State<'_, AppState>) -> Option<OcrPreviewPayload> {
+    state
+        .ocr_preview_info()
+        .map(|(data_url, width, height)| OcrPreviewPayload {
+            data_url,
+            width,
+            height,
+        })
+}
+
+#[tauri::command]
+pub fn cancel_screen_ocr(app: AppHandle, state: State<'_, AppState>) {
+    state.set_ocr_session(None);
+    if let Some(overlay) = app.get_webview_window("ocr") {
+        let _ = overlay.close();
+    }
+    if let Some(popup) = app.get_webview_window("popup") {
+        let _ = state.bump_popup_idle_gen();
+        let _ = popup.show();
+        let _ = popup.set_focus();
+    }
+}
+
+#[tauri::command]
+pub async fn submit_ocr_region(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    x_frac: f64,
+    y_frac: f64,
+    w_frac: f64,
+    h_frac: f64,
+) -> Result<(), CommandError> {
+    if let Some(overlay) = app.get_webview_window("ocr") {
+        let _ = overlay.destroy();
+    }
+
+    let Some(session) = state.take_ocr_session() else {
+        return Err(CommandError::internal(
+            "Screen OCR session expired — please click Scan screen (OCR) again.",
+        ));
+    };
+
+    let crop_res = tauri::async_runtime::spawn_blocking(move || {
+        crop_monitor_region(&session.monitor, x_frac, y_frac, w_frac, h_frac)
+    })
+    .await
+    .map_err(|err| CommandError::internal(format!("image crop task failed: {err}")))?;
+
+    let region = match crop_res {
+        Ok(res) => res,
+        Err(CoreError::EmptySelection) => {
+            hotkey::publish_lookup(
+                &app,
+                &LookupSnapshot::Error {
+                    phrase: None,
+                    error: CommandError::internal(
+                        "Selection was too small — drag a box around the text you want Clair to read.",
+                    ),
+                },
+            );
+            hotkey::show_popup_near(&app, None);
+            return Ok(());
+        }
+        Err(err) => return Err(CommandError::from(err)),
+    };
+
+    let target_lang = state
+        .storage
+        .load_settings()
+        .map_or_else(|_| LanguageCode::english(), |s| s.target_lang);
+
+    let initial_status = if state.ocr.is_ready() {
+        "Extracting text locally…".to_owned()
+    } else if state.ocr.status().installed_languages.is_empty() {
+        "Preparing local OCR engine & Latin pack (first-time setup)…".to_owned()
+    } else {
+        "Preparing local OCR runtime…".to_owned()
+    };
+    hotkey::publish_lookup(
+        &app,
+        &LookupSnapshot::Loading {
+            phrase: initial_status,
+            source_lang: LanguageCode::auto(),
+            target_lang: target_lang.clone(),
+        },
+    );
+    hotkey::show_popup_near(&app, Some((region.anchor_x, region.anchor_y)));
+
+    let task_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        run_ocr_and_lookup(
+            task_app,
+            region.rgba,
+            region.width,
+            region.height,
+            target_lang,
+        )
+        .await;
+    });
+
+    Ok(())
+}
+
+async fn run_ocr_and_lookup(
+    app: AppHandle,
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    target_lang: LanguageCode,
+) {
+    let state = app.state::<AppState>();
+    let progress_app = app.clone();
+    let progress_target = target_lang.clone();
+
+    // Step 1: Extract text 100% locally on our compute (never send images to AI APIs).
+    let extraction = match state
+        .ocr
+        .extract_text_from_rgba(rgba, width, height, move |progress| {
+            hotkey::publish_lookup(
+                &progress_app,
+                &LookupSnapshot::Loading {
+                    phrase: format!("{} ({}%)", progress.stage, progress.percent),
+                    source_lang: LanguageCode::auto(),
+                    target_lang: progress_target.clone(),
+                },
+            );
+        })
+        .await
+    {
+        Ok(extracted) => extracted,
+        Err(CoreError::EmptySelection) => {
+            hotkey::publish_lookup(
+                &app,
+                &LookupSnapshot::Error {
+                    phrase: None,
+                    error: CommandError::internal(
+                        "No readable text was found in that screen region — try dragging a tighter box, or install additional OCR language packs in Extras.",
+                    ),
+                },
+            );
+            return;
+        }
+        Err(err) => {
+            hotkey::publish_lookup(
+                &app,
+                &LookupSnapshot::Error {
+                    phrase: None,
+                    error: CommandError::from(err),
+                },
+            );
+            return;
+        }
+    };
+
+    // Immediately display the locally extracted phrase in the popup while AI explains it.
+    let extracted_phrase = extraction.text;
+    hotkey::publish_lookup(
+        &app,
+        &LookupSnapshot::Loading {
+            phrase: extracted_phrase.clone(),
+            source_lang: LanguageCode::auto(),
+            target_lang: target_lang.clone(),
+        },
+    );
+
+    // Step 2: Send ONLY the locally extracted text to our standard text AI lookup pipeline.
+    match perform_lookup(
+        &state,
+        LookupOptions {
+            raw_phrase: extracted_phrase.clone(),
+            context: None,
+            follow_up_question: None,
+            previous_explanation: None,
+            force_refresh: false,
+        },
+    )
+    .await
+    {
+        Ok(result) => {
+            hotkey::publish_lookup(
+                &app,
+                &LookupSnapshot::Ready {
+                    result: Box::new(result),
+                },
+            );
+        }
+        Err(err) => {
+            hotkey::publish_lookup(
+                &app,
+                &LookupSnapshot::Error {
+                    phrase: Some(extracted_phrase),
+                    error: CommandError::from(err),
+                },
+            );
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+
+#[tauri::command]
+pub fn get_update_status(state: State<'_, AppState>) -> UpdateStatus {
+    state.get_update_status()
+}
+
+#[tauri::command]
+pub async fn check_for_update(
+    app: AppHandle,
+    install_if_found: Option<bool>,
+) -> Result<UpdateStatus, CommandError> {
+    updater::check_and_maybe_install(&app, install_if_found.unwrap_or(false), false).await
+}
+
+/// Opens strictly allowlisted HTTPS learning & release resources (`YouGlish`, Google AI Studio,
+/// Groq, or Clair GitHub Releases) in the user's browser.
 #[tauri::command]
 pub fn open_external_url(url: String) -> Result<(), CommandError> {
     let allowed = url.starts_with("https://youglish.com/")
         || url.starts_with("https://aistudio.google.com/")
-        || url.starts_with("https://console.groq.com/");
+        || url.starts_with("https://console.groq.com/")
+        || url.starts_with("https://github.com/Jestosner/Clair/");
     if !allowed {
         return Err(CommandError::internal(
             "blocked external URL outside Clair's allowlist",

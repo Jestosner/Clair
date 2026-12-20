@@ -22,6 +22,9 @@ src-tauri/gen/
 .env.local
 .env.*.local
 
+# Local developer workflow notes
+DEV_WORKFLOW.md
+
 # OS & editor clutter
 .DS_Store
 Thumbs.db

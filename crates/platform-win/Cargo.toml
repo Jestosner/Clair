@@ -20,6 +20,7 @@ missing_panics_doc = "allow"
 arboard.workspace = true
 clair-core.workspace = true
 keyring.workspace = true
+png.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys.workspace = true

@@ -112,11 +112,20 @@ impl GeminiProvider {
             },
         };
 
+        self.send_generate_content(&endpoint, api_key, &body).await
+    }
+
+    async fn send_generate_content(
+        &self,
+        endpoint: &str,
+        api_key: &str,
+        body: &GenerateContentRequest,
+    ) -> Result<Explanation, CoreError> {
         let response = self
             .client
-            .post(&endpoint)
+            .post(endpoint)
             .header("x-goog-api-key", api_key)
-            .json(&body)
+            .json(body)
             .send()
             .await
             .map_err(|err| {

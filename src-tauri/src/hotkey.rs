@@ -1,13 +1,14 @@
 use std::str::FromStr;
 
 use clair_core::{CoreError, LanguageCode, detect_script_language};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Runtime, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tracing::{info, warn};
 
 use crate::error::CommandError;
-use crate::service::{LookupOptions, ScreenRect, compute_popup_position, perform_lookup};
+use crate::service::{LookupOptions, perform_lookup};
 use crate::state::{AppState, LookupSnapshot};
+use crate::windows;
 
 pub const EVENT_LOOKUP_UPDATED: &str = "clair://lookup-updated";
 
@@ -162,63 +163,20 @@ pub fn trigger_selection_lookup<R: Runtime>(app: AppHandle<R>) {
     });
 }
 
-/// Persists `snapshot` in `AppState` and broadcasts it to the popup `WebView`.
+/// Persists `snapshot` in `AppState` and broadcasts it to the popup `WebView` if currently open.
 pub fn publish_lookup<R: Runtime>(app: &AppHandle<R>, snapshot: &LookupSnapshot) {
     app.state::<AppState>().set_latest_lookup(snapshot.clone());
-    if let Err(err) = app.emit_to("popup", EVENT_LOOKUP_UPDATED, snapshot) {
+    if app.get_webview_window("popup").is_some()
+        && let Err(err) = app.emit_to("popup", EVENT_LOOKUP_UPDATED, snapshot)
+    {
         warn!(error = %err, "failed to emit lookup update to popup");
     }
 }
 
-/// Positions the floating Lookup Popup near `(cursor_x, cursor_y)` on the active monitor and shows it.
+/// Ensures the floating Lookup Popup exists, positions it near `(cursor_x, cursor_y)` on the
+/// active monitor, and focuses it.
 pub fn show_popup_near<R: Runtime>(app: &AppHandle<R>, cursor: Option<(i32, i32)>) {
-    let Some(popup) = app.get_webview_window("popup") else {
-        return;
-    };
-
-    if let Some((cx, cy)) = cursor {
-        position_window_near_cursor(&popup, cx, cy);
-    }
-    let _ = popup.show();
-    let _ = popup.set_focus();
-}
-
-fn position_window_near_cursor<R: Runtime>(popup: &WebviewWindow<R>, cx: i32, cy: i32) {
-    let size = popup.outer_size().ok();
-    let popup_w = size.map_or(432, |s| i32::try_from(s.width).unwrap_or(432));
-    let popup_h = size.map_or(520, |s| i32::try_from(s.height).unwrap_or(520));
-
-    let active_monitor = popup
-        .available_monitors()
-        .ok()
-        .and_then(|monitors| {
-            monitors.into_iter().find(|m| {
-                let pos = m.position();
-                let sz = m.size();
-                let mw = i32::try_from(sz.width).unwrap_or(1920);
-                let mh = i32::try_from(sz.height).unwrap_or(1080);
-                cx >= pos.x && cx < pos.x + mw && cy >= pos.y && cy < pos.y + mh
-            })
-        })
-        .or_else(|| popup.current_monitor().ok().flatten());
-
-    let monitor = active_monitor.map_or(
-        ScreenRect {
-            x: 0,
-            y: 0,
-            width: 1920,
-            height: 1080,
-        },
-        |m| ScreenRect {
-            x: m.position().x,
-            y: m.position().y,
-            width: i32::try_from(m.size().width).unwrap_or(1920),
-            height: i32::try_from(m.size().height).unwrap_or(1080),
-        },
-    );
-
-    let (x, y) = compute_popup_position((cx, cy), (popup_w, popup_h), monitor);
-    let _ = popup.set_position(PhysicalPosition::new(x, y));
+    windows::ensure_popup_window(app, cursor);
 }
 
 /// Normalizes user-friendly shortcut strings (`"Ctrl+Alt+T"`) into Tauri's parser format.

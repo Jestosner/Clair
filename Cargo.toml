@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/audio",
     "crates/core",
+    "crates/ocr",
     "crates/storage-sqlite",
     "crates/ai-gemini",
     "crates/platform-win",
@@ -10,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.1"
+version = "1.1.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.92"
@@ -32,10 +33,14 @@ chrono = { version = "0.4", features = ["serde"] }
 clair-ai-gemini = { path = "crates/ai-gemini" }
 clair-audio = { path = "crates/audio" }
 clair-core = { path = "crates/core" }
+clair-ocr = { path = "crates/ocr" }
 clair-platform-win = { path = "crates/platform-win" }
 clair-storage-sqlite = { path = "crates/storage-sqlite" }
 dirs = "7"
+image = { version = "0.25", default-features = false, features = ["png"] }
 keyring = { version = "3.6", features = ["windows-native"] }
+png = "0.18"
+rapidocr-core = { version = "0.3.1", default-features = false, features = ["load-dynamic"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "query", "http2", "charset", "system-proxy"] }
 rs-fsrs = "1.2"
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -48,13 +53,14 @@ tauri-plugin-autostart = "2.7"
 tauri-plugin-global-shortcut = "2.4"
 tauri-plugin-notification = "2.8"
 tauri-plugin-single-instance = "2.5"
+tauri-plugin-updater = "2"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 wiremock = "0.6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

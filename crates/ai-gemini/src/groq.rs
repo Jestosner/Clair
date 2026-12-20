@@ -95,18 +95,29 @@ impl GroqProvider {
             },
         ];
 
+        self.send_chat_with_json_fallback(&endpoint, api_key, &model, &messages)
+            .await
+    }
+
+    async fn send_chat_with_json_fallback(
+        &self,
+        endpoint: &str,
+        api_key: &str,
+        model: &str,
+        messages: &[ChatMessage],
+    ) -> Result<Explanation, CoreError> {
         // Attempt 1: structured JSON object mode + optimal fast reasoning effort per model family.
         let primary_body = ChatCompletionRequest {
-            model: &model,
+            model,
             temperature: 0.2,
-            reasoning_effort: reasoning_effort_for_model(&model),
+            reasoning_effort: reasoning_effort_for_model(model),
             response_format: Some(ResponseFormat {
                 kind: "json_object",
             }),
-            messages: &messages,
+            messages,
         };
 
-        match self.send_chat(&endpoint, api_key, &primary_body).await {
+        match self.send_chat(endpoint, api_key, &primary_body).await {
             Ok(raw_text) => parse_explanation_json(&raw_text),
             Err(SendChatError::BadRequest(first_err)) => {
                 // Retry once without `response_format` / `reasoning_effort` in case a model
@@ -117,14 +128,14 @@ impl GroqProvider {
                     "Groq rejected strict JSON/reasoning options; retrying in plain chat mode"
                 );
                 let fallback_body = ChatCompletionRequest {
-                    model: &model,
+                    model,
                     temperature: 0.2,
                     reasoning_effort: None,
                     response_format: None,
-                    messages: &messages,
+                    messages,
                 };
                 let raw_text = self
-                    .send_chat(&endpoint, api_key, &fallback_body)
+                    .send_chat(endpoint, api_key, &fallback_body)
                     .await
                     .map_err(SendChatError::into_core)?;
                 parse_explanation_json(&raw_text)

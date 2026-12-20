@@ -20,19 +20,24 @@ workspace = true
 tauri-build.workspace = true
 
 [dependencies]
+base64.workspace = true
 chrono.workspace = true
 clair-ai-gemini.workspace = true
 clair-audio.workspace = true
 clair-core.workspace = true
+clair-ocr.workspace = true
 clair-platform-win.workspace = true
 clair-storage-sqlite.workspace = true
 dirs.workspace = true
+reqwest.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-autostart.workspace = true
 tauri-plugin-global-shortcut.workspace = true
 tauri-plugin-notification.workspace = true
 tauri-plugin-single-instance.workspace = true
+tauri-plugin-updater.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

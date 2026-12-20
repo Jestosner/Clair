@@ -2,6 +2,7 @@
 //! preservation) and Windows Credential Manager secret storage.
 
 pub mod clipboard;
+pub mod screen;
 pub mod secrets;
 mod win32;
 
@@ -10,6 +11,10 @@ use std::time::{Duration, Instant};
 
 use clair_core::{CapturedSelection, CoreError, SelectionCapturer, validate_selection};
 
+pub use screen::{
+    CapturedMonitor, CroppedRegion, capture_active_monitor, crop_monitor_region,
+    crop_monitor_region_to_png, encode_rgba_to_png,
+};
 pub use secrets::{
     CREDENTIAL_SERVICE, GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET, WindowsSecretStore,
 };

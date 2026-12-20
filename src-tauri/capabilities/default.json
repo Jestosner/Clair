@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default desktop capabilities for Clair main and popup windows",
-  "windows": ["main", "popup"],
+  "description": "Default desktop capabilities for Clair main, popup, and ocr overlay windows",
+  "windows": ["main", "popup", "ocr"],
   "permissions": [
     "core:default",
     "core:event:default",

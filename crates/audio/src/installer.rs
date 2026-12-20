@@ -17,7 +17,7 @@ pub const DEFAULT_PIPER_ZIP_URL: &str =
 pub const DEFAULT_VOICES_BASE_URL: &str =
     "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0";
 
-const USER_AGENT: &str = "ClairLanguageApp/1.0.1 (https://github.com/Jestosner/Clair)";
+const USER_AGENT: &str = "ClairLanguageApp/1.1.0 (https://github.com/Jestosner/Clair)";
 const PROGRESS_EMIT_STEP_BYTES: u64 = 256 * 1024;
 
 /// Static catalog definition for an installable offline neural voice model.

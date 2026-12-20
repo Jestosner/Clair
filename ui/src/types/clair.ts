@@ -118,7 +118,68 @@ export interface AppSettings {
   start_minimized: boolean;
   daily_reminder_enabled: boolean;
   daily_reminder_hour: number;
+  auto_update_enabled: boolean;
 }
+
+export interface OcrPreviewPayload {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+export interface OcrLanguageEntry {
+  id: string;
+  label: string;
+  description: string;
+  sizeMb: number;
+  installed: boolean;
+}
+
+export interface OcrStatus {
+  runtimeInstalled: boolean;
+  detectorInstalled: boolean;
+  engineReady: boolean;
+  modelsDir: string;
+  installedBytes: number;
+  installedLanguages: string[];
+  availableLanguages: OcrLanguageEntry[];
+}
+
+export interface OcrInstallProgress {
+  lang: string;
+  stage: string;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number;
+}
+
+export interface ClearOcrResult {
+  status: OcrStatus;
+  runtimeLockedUntilRestart: boolean;
+}
+
+export type UpdateStatus =
+  | { status: "idle"; lastCheckedAt?: string | null }
+  | { status: "checking" }
+  | { status: "upToDate"; currentVersion: string; lastCheckedAt?: string | null }
+  | {
+      status: "available";
+      currentVersion: string;
+      version: string;
+      notes: string | null;
+      pubDate?: string | null;
+      lastCheckedAt?: string | null;
+      downloadUrl?: string | null;
+    }
+  | {
+      status: "downloading";
+      version: string;
+      downloadedBytes: number;
+      totalBytes: number | null;
+      percent: number;
+    }
+  | { status: "installing"; version: string }
+  | { status: "error"; message: string; lastCheckedAt?: string | null };
 
 export interface ApiKeyStatus {
   configured: boolean;

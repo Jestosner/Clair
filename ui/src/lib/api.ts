@@ -7,6 +7,7 @@ import type {
   AudioCacheStats,
   AudioClip,
   AudioStatus,
+  ClearOcrResult,
   CommandError,
   Explanation,
   Flashcard,
@@ -14,21 +15,28 @@ import type {
   LookupResult,
   LookupSnapshot,
   NewFlashcard,
+  OcrInstallProgress,
+  OcrPreviewPayload,
+  OcrStatus,
   RatingPreview,
   ReviewRating,
   ServiceStatus,
   StudyStats,
   UpdateFlashcard,
+  UpdateStatus,
   VoiceInstallProgress,
 } from "../types/clair";
 
-export type CompanionTab = "review" | "deck" | "history" | "settings";
+export type CompanionTab = "review" | "deck" | "history" | "extras" | "settings" | "updates";
 
 export const EVENT_LOOKUP_UPDATED = "clair://lookup-updated";
 export const EVENT_NAVIGATE_TAB = "clair://navigate-tab";
 export const EVENT_CARDS_CHANGED = "clair://cards-changed";
 export const EVENT_THEME_CHANGED = "clair://theme-changed";
 export const EVENT_VOICE_INSTALL_PROGRESS = "clair://voice-install-progress";
+export const EVENT_OCR_INSTALL_PROGRESS = "clair://ocr-install-progress";
+export const EVENT_OCR_SESSION_READY = "clair://ocr-session-ready";
+export const EVENT_UPDATE_STATUS = "clair://update-status";
 
 export function parseCommandError(err: unknown): CommandError {
   if (typeof err === "object" && err !== null && "message" in err && "code" in err) {
@@ -61,6 +69,19 @@ export const clairApi = {
     listen<VoiceInstallProgress>(EVENT_VOICE_INSTALL_PROGRESS, (event) =>
       handler(event.payload),
     ),
+
+  onOcrInstallProgress: (
+    handler: (progress: OcrInstallProgress) => void,
+  ): Promise<UnlistenFn> =>
+    listen<OcrInstallProgress>(EVENT_OCR_INSTALL_PROGRESS, (event) =>
+      handler(event.payload),
+    ),
+
+  onOcrSessionReady: (handler: () => void): Promise<UnlistenFn> =>
+    listen<void>(EVENT_OCR_SESSION_READY, () => handler()),
+
+  onUpdateStatus: (handler: (status: UpdateStatus) => void): Promise<UnlistenFn> =>
+    listen<UpdateStatus>(EVENT_UPDATE_STATUS, (event) => handler(event.payload)),
 
   explainText: (input: {
     phrase: string;
@@ -137,6 +158,23 @@ export const clairApi = {
   clearAudioCache: () => invoke<AudioCacheStats>("clear_audio_cache"),
   installVoiceModel: (lang: string) => invoke<AudioStatus>("install_voice_model", { lang }),
   removeVoiceModel: (lang: string) => invoke<AudioStatus>("remove_voice_model", { lang }),
+
+  getOcrStatus: () => invoke<OcrStatus>("get_ocr_status"),
+  installOcrLanguage: (lang: string) => invoke<OcrStatus>("install_ocr_language", { lang }),
+  removeOcrLanguage: (lang: string) => invoke<OcrStatus>("remove_ocr_language", { lang }),
+  clearOcrModels: () => invoke<ClearOcrResult>("clear_ocr_models"),
+
+  startScreenOcr: () => invoke<void>("start_screen_ocr"),
+  getOcrScreenshot: () => invoke<OcrPreviewPayload | null>("get_ocr_screenshot"),
+  cancelScreenOcr: () => invoke<void>("cancel_screen_ocr"),
+  submitOcrRegion: (xFrac: number, yFrac: number, wFrac: number, hFrac: number) =>
+    invoke<void>("submit_ocr_region", { xFrac, yFrac, wFrac, hFrac }),
+
+  getAppVersion: () => invoke<string>("get_app_version"),
+  getUpdateStatus: () => invoke<UpdateStatus>("get_update_status"),
+  checkForUpdate: (installIfFound = false) =>
+    invoke<UpdateStatus>("check_for_update", { installIfFound }),
+
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
 };
 

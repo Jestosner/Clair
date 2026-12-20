@@ -253,6 +253,7 @@ mod tests {
         CapturedSelection, Flashcard, FsrsScheduler, LanguageCode, NewFlashcard, Register,
         SecretStore, SelectionCapturer, Storage,
     };
+    use clair_ocr::LocalOcrService;
     use clair_storage_sqlite::SqliteStorage;
 
     use super::*;
@@ -318,12 +319,16 @@ mod tests {
             )
             .expect("audio service"),
         );
+        let ocr = Arc::new(LocalOcrService::new(
+            std::env::temp_dir().join("clair-test-ocr"),
+        ));
         AppState::new(
             storage,
             Arc::new(FsrsScheduler::new()),
             Arc::new(DummyCapturer),
             Arc::new(EmptySecretStore),
             audio,
+            ocr,
         )
     }
 
