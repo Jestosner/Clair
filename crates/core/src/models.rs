@@ -90,6 +90,52 @@ pub struct ExampleSentence {
     pub translation: String,
 }
 
+/// A specific grammar, spelling, accent, or phrasing mistake found in the highlighted text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentenceCorrection {
+    pub original: String,
+    pub corrected: String,
+    pub reason: String,
+}
+
+/// Speaker role inside a contextual follow-up chat thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatRole {
+    User,
+    Assistant,
+}
+
+/// Single turn in a follow-up chat thread attached to a highlighted lookup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowUpMessage {
+    pub role: ChatRole,
+    pub content: String,
+}
+
+/// A saved follow-up chat session stored separately from plain lookup history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedFollowUpChat {
+    pub id: String,
+    pub source_lang: LanguageCode,
+    pub target_lang: LanguageCode,
+    pub phrase: String,
+    pub normalized_phrase: String,
+    pub context: Option<String>,
+    pub explanation: Explanation,
+    pub messages: Vec<FollowUpMessage>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl SavedFollowUpChat {
+    /// Generates a new UUID v4 identifier for a saved follow-up chat session.
+    #[must_use]
+    pub fn new_id() -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+}
+
 /// Structured AI explanation returned by any `AiProvider` (matching our 5-section popup).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Explanation {
@@ -104,6 +150,10 @@ pub struct Explanation {
     pub register: Register,
     #[serde(default, deserialize_with = "deserialize_vec_or_null")]
     pub grammar_notes: Vec<String>,
+    #[serde(default)]
+    pub corrected_sentence: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_vec_or_null")]
+    pub corrections: Vec<SentenceCorrection>,
     #[serde(default, deserialize_with = "deserialize_vec_or_null")]
     pub examples: Vec<ExampleSentence>,
 }
@@ -404,6 +454,8 @@ mod tests {
             idioms: vec![],
             register: Register::Casual,
             grammar_notes: vec![],
+            corrected_sentence: None,
+            corrections: vec![],
             examples: vec![],
         };
         // Even if a stale cache or model said "fr", Arabic script takes precedence.
@@ -438,6 +490,43 @@ mod tests {
         assert_eq!(parsed.register, Register::Casual);
         assert_eq!(parsed.idioms.len(), 0);
         assert_eq!(parsed.grammar_notes.len(), 0);
+        assert_eq!(parsed.corrected_sentence, None);
+        assert_eq!(parsed.corrections.len(), 0);
         assert_eq!(parsed.examples.len(), 0);
+    }
+
+    #[test]
+    fn explanation_deserializes_sentence_corrections() {
+        let json = r#"{
+            "detected_language": "fr",
+            "meaning": "He stood me up",
+            "literal_translation": "He put down a rabbit on me",
+            "idioms": [],
+            "register": "casual",
+            "grammar_notes": ["Past participle agrees with nothing here since the direct object follows."],
+            "corrected_sentence": "Il m'a posé un lapin",
+            "corrections": [
+                {
+                    "original": "ma",
+                    "corrected": "m'a",
+                    "reason": "Contracted indirect object pronoun `m'` + auxiliary `a` (avoir), not possessive `ma`."
+                },
+                {
+                    "original": "poser",
+                    "corrected": "posé",
+                    "reason": "Use the past participle `posé` in passé composé, not the infinitive."
+                }
+            ],
+            "examples": []
+        }"#;
+
+        let parsed: Explanation = serde_json::from_str(json).expect("valid corrections JSON");
+        assert_eq!(
+            parsed.corrected_sentence.as_deref(),
+            Some("Il m'a posé un lapin")
+        );
+        assert_eq!(parsed.corrections.len(), 2);
+        assert_eq!(parsed.corrections[0].original, "ma");
+        assert_eq!(parsed.corrections[0].corrected, "m'a");
     }
 }

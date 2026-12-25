@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use clair_core::{AiProvider, BoxFuture, CoreError, ExplainRequest, Explanation};
+use clair_core::{AiProvider, BoxFuture, CoreError, ExplainRequest, Explanation, FollowUpRequest};
 use tracing::{info, warn};
 
 /// A single provider entry inside [`FallbackAiProvider`].
@@ -65,6 +65,48 @@ impl FallbackAiProvider {
 
         Err(last_error)
     }
+
+    /// Executes a follow-up chat turn across the failover chain, returning `(reply, provider_label)`.
+    pub async fn follow_up_with_source(
+        &self,
+        request: &FollowUpRequest,
+    ) -> Result<(String, String), CoreError> {
+        if self.chain.is_empty() {
+            return Err(CoreError::AiAuthMissing);
+        }
+
+        let mut last_error = CoreError::AiAuthMissing;
+        let total = self.chain.len();
+
+        for (idx, entry) in self.chain.iter().enumerate() {
+            match entry.provider.follow_up(request).await {
+                Ok(reply) => {
+                    if idx > 0 {
+                        info!(
+                            provider = %entry.label,
+                            attempt = idx + 1,
+                            "fallback AI provider answered follow-up"
+                        );
+                    }
+                    return Ok((reply, entry.label.clone()));
+                }
+                Err(err) => {
+                    let has_next = idx + 1 < total;
+                    if has_next {
+                        warn!(
+                            provider = %entry.label,
+                            error = %err,
+                            next_provider = %self.chain[idx + 1].label,
+                            "AI provider failed follow-up; failing over to next provider"
+                        );
+                    }
+                    last_error = err;
+                }
+            }
+        }
+
+        Err(last_error)
+    }
 }
 
 impl AiProvider for FallbackAiProvider {
@@ -75,6 +117,16 @@ impl AiProvider for FallbackAiProvider {
         Box::pin(async move {
             let (explanation, _) = self.explain_with_source(request).await?;
             Ok(explanation)
+        })
+    }
+
+    fn follow_up<'a>(
+        &'a self,
+        request: &'a FollowUpRequest,
+    ) -> BoxFuture<'a, Result<String, CoreError>> {
+        Box::pin(async move {
+            let (reply, _) = self.follow_up_with_source(request).await?;
+            Ok(reply)
         })
     }
 }

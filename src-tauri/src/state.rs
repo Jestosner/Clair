@@ -2,7 +2,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use clair_audio::AudioService;
-use clair_core::{Explanation, LanguageCode, Scheduler, SecretStore, SelectionCapturer, Storage};
+use clair_core::{
+    Explanation, FollowUpMessage, LanguageCode, Scheduler, SecretStore, SelectionCapturer, Storage,
+};
 use clair_ocr::LocalOcrService;
 use clair_platform_win::CapturedMonitor;
 use serde::Serialize;
@@ -46,6 +48,15 @@ pub enum LookupSnapshot {
     },
 }
 
+/// Ephemeral follow-up chat thread attached to the currently displayed lookup in the popup.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PopupChatState {
+    pub messages: Vec<FollowUpMessage>,
+    pub saved_chat_id: Option<String>,
+    pub saved_message_count: usize,
+}
+
 /// Active Screen OCR snapshot held while the user drags a selection box on the overlay.
 #[derive(Debug, Clone)]
 pub struct OcrSession {
@@ -67,6 +78,7 @@ pub struct AppState {
     ocr_install_active: AtomicBool,
     update_check_active: AtomicBool,
     latest_lookup: Mutex<LookupSnapshot>,
+    popup_chat: Mutex<PopupChatState>,
     clips_return_target: Mutex<String>,
     ocr_session: Mutex<Option<OcrSession>>,
     update_status: Mutex<UpdateStatus>,
@@ -104,6 +116,7 @@ impl AppState {
             ocr_install_active: AtomicBool::new(false),
             update_check_active: AtomicBool::new(false),
             latest_lookup: Mutex::new(LookupSnapshot::Idle),
+            popup_chat: Mutex::new(PopupChatState::default()),
             clips_return_target: Mutex::new("main".to_owned()),
             ocr_session: Mutex::new(None),
             update_status: Mutex::new(UpdateStatus::default()),
@@ -202,8 +215,31 @@ impl AppState {
     }
 
     pub fn set_latest_lookup(&self, snapshot: LookupSnapshot) {
+        let should_clear_chat = !matches!(snapshot, LookupSnapshot::Ready { .. });
         if let Ok(mut guard) = self.latest_lookup.lock() {
             *guard = snapshot;
+        }
+        if should_clear_chat {
+            self.clear_popup_chat();
+        }
+    }
+
+    #[must_use]
+    pub fn get_popup_chat(&self) -> PopupChatState {
+        self.popup_chat
+            .lock()
+            .map_or_else(|_| PopupChatState::default(), |guard| guard.clone())
+    }
+
+    pub fn set_popup_chat(&self, chat: PopupChatState) {
+        if let Ok(mut guard) = self.popup_chat.lock() {
+            *guard = chat;
+        }
+    }
+
+    pub fn clear_popup_chat(&self) {
+        if let Ok(mut guard) = self.popup_chat.lock() {
+            *guard = PopupChatState::default();
         }
     }
 

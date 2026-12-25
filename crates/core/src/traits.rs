@@ -5,8 +5,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AppSettings, CardId, CoreError, Explanation, Flashcard, LanguageCode, LookupHistoryEntry,
-    ReviewRecord, SrsState, StudyStats, UpdateFlashcard,
+    AppSettings, CardId, CoreError, Explanation, Flashcard, FollowUpMessage, LanguageCode,
+    LookupHistoryEntry, ReviewRecord, SavedFollowUpChat, SrsState, StudyStats, UpdateFlashcard,
 };
 
 /// Object-safe boxed future alias so async traits work with `Arc<dyn AiProvider>`
@@ -24,12 +24,29 @@ pub struct ExplainRequest {
     pub previous_explanation: Option<Explanation>,
 }
 
+/// Request payload for a conversational follow-up turn attached to an existing lookup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowUpRequest {
+    pub phrase: String,
+    pub source_lang: LanguageCode,
+    pub target_lang: LanguageCode,
+    pub context: Option<String>,
+    pub original_explanation: Explanation,
+    pub history: Vec<FollowUpMessage>,
+    pub question: String,
+}
+
 /// Swappable AI provider interface (implemented by `clair-ai-gemini`, future Ollama/OpenAI).
 pub trait AiProvider: Send + Sync {
     fn explain<'a>(
         &'a self,
         request: &'a ExplainRequest,
     ) -> BoxFuture<'a, Result<Explanation, CoreError>>;
+
+    fn follow_up<'a>(
+        &'a self,
+        request: &'a FollowUpRequest,
+    ) -> BoxFuture<'a, Result<String, CoreError>>;
 }
 
 /// Borrowed input bundle for inserting into the lookup cache and history log.
@@ -58,6 +75,14 @@ pub trait Storage: Send + Sync {
     fn list_history(&self, limit: usize) -> Result<Vec<LookupHistoryEntry>, CoreError>;
 
     fn clear_history(&self) -> Result<(), CoreError>;
+
+    fn save_followup_chat(&self, chat: &SavedFollowUpChat) -> Result<SavedFollowUpChat, CoreError>;
+
+    fn list_followup_chats(&self, limit: usize) -> Result<Vec<SavedFollowUpChat>, CoreError>;
+
+    fn delete_followup_chat(&self, id: &str) -> Result<(), CoreError>;
+
+    fn clear_followup_chats(&self) -> Result<(), CoreError>;
 
     fn find_card_by_normalized(
         &self,

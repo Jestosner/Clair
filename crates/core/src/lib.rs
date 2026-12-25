@@ -16,11 +16,12 @@ pub use flashcard::{
     SrsState, StudyStats, UpdateFlashcard, normalize_groq_model,
 };
 pub use models::{
-    DEFAULT_MAX_SELECTION_CHARS, ExampleSentence, Explanation, IdiomNote, LanguageCode, Register,
+    ChatRole, DEFAULT_MAX_SELECTION_CHARS, ExampleSentence, Explanation, FollowUpMessage,
+    IdiomNote, LanguageCode, Register, SavedFollowUpChat, SentenceCorrection,
     detect_script_language, normalize_phrase, resolve_detected_language, validate_selection,
 };
 pub use scheduler::{FsrsScheduler, ScheduleOutcome, Scheduler, format_interval};
 pub use traits::{
-    AiProvider, BoxFuture, CapturedSelection, ExplainRequest, NewLookupRecord, SecretStore,
-    SelectionCapturer, Storage,
+    AiProvider, BoxFuture, CapturedSelection, ExplainRequest, FollowUpRequest, NewLookupRecord,
+    SecretStore, SelectionCapturer, Storage,
 };

@@ -8,8 +8,9 @@ use chrono::Utc;
 use clair_ai_gemini::{DEFAULT_GROQ_BASE_URL, list_groq_chat_models};
 use clair_audio::{AudioCacheStats, AudioClip, PiperStatus};
 use clair_core::{
-    AppSettings, CardId, CoreError, Explanation, Flashcard, LanguageCode, LookupHistoryEntry,
-    NewFlashcard, RatingPreview, ReviewRating, StudyStats, UpdateFlashcard, normalize_groq_model,
+    AppSettings, CardId, ChatRole, CoreError, Explanation, Flashcard, FollowUpMessage,
+    FollowUpRequest, LanguageCode, LookupHistoryEntry, NewFlashcard, RatingPreview, ReviewRating,
+    SavedFollowUpChat, StudyStats, UpdateFlashcard, normalize_groq_model, normalize_phrase,
 };
 use clair_ocr::{OcrScript, OcrStatus};
 use clair_platform_win::{
@@ -27,8 +28,8 @@ use tracing::info;
 
 use crate::error::CommandError;
 use crate::hotkey::{self, register_hotkey};
-use crate::service::{LookupOptions, perform_lookup};
-use crate::state::{AppState, LookupResult, LookupSnapshot, OcrSession};
+use crate::service::{LookupOptions, perform_follow_up, perform_lookup};
+use crate::state::{AppState, LookupResult, LookupSnapshot, OcrSession, PopupChatState};
 use crate::tray::refresh_tray_due_count;
 use crate::updater::{self, UpdateStatus};
 use crate::windows;
@@ -42,6 +43,20 @@ pub struct ExplainCommandInput {
     pub previous_explanation: Option<Explanation>,
     #[serde(default)]
     pub force_refresh: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowUpCommandInput {
+    pub question: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowUpReply {
+    pub reply: String,
+    pub provider_used: String,
+    pub chat: PopupChatState,
 }
 
 #[derive(Debug, Serialize)]
@@ -81,11 +96,21 @@ pub fn get_latest_lookup(state: State<'_, AppState>) -> LookupSnapshot {
 }
 
 #[tauri::command]
+pub fn get_popup_chat(state: State<'_, AppState>) -> PopupChatState {
+    state.get_popup_chat()
+}
+
+#[tauri::command]
 pub async fn explain_text(
     app: AppHandle,
     state: State<'_, AppState>,
     input: ExplainCommandInput,
 ) -> Result<LookupResult, CommandError> {
+    let has_follow_up = input
+        .follow_up_question
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+
     let result = perform_lookup(
         &state,
         LookupOptions {
@@ -99,11 +124,74 @@ pub async fn explain_text(
     .await
     .map_err(CommandError::from)?;
 
+    if !has_follow_up {
+        state.clear_popup_chat();
+    }
     state.set_latest_lookup(LookupSnapshot::Ready {
         result: Box::new(result.clone()),
     });
     let _ = app;
     Ok(result)
+}
+
+#[tauri::command]
+pub async fn ask_follow_up(
+    state: State<'_, AppState>,
+    input: FollowUpCommandInput,
+) -> Result<FollowUpReply, CommandError> {
+    let LookupSnapshot::Ready { result: active } = state.get_latest_lookup() else {
+        return Err(CommandError::internal(
+            "No active lookup to ask a follow-up question about.",
+        ));
+    };
+
+    let question = input.question.trim().to_owned();
+    let existing_chat = state.get_popup_chat();
+
+    let request = FollowUpRequest {
+        phrase: active.phrase.clone(),
+        source_lang: active.source_lang.clone(),
+        target_lang: active.target_lang.clone(),
+        context: active.context.clone(),
+        original_explanation: active.explanation.clone(),
+        history: existing_chat.messages.clone(),
+        question: question.clone(),
+    };
+
+    let (reply, provider_used) = perform_follow_up(&state, request)
+        .await
+        .map_err(CommandError::from)?;
+
+    // Guard against a slow follow-up finishing after the user switched to a new lookup.
+    let active_norm = normalize_phrase(&active.phrase);
+    let still_same_lookup = matches!(
+        state.get_latest_lookup(),
+        LookupSnapshot::Ready { result } if result.normalized_phrase == active_norm
+    );
+
+    let mut updated_chat = if still_same_lookup {
+        state.get_popup_chat()
+    } else {
+        PopupChatState::default()
+    };
+    updated_chat.messages.push(FollowUpMessage {
+        role: ChatRole::User,
+        content: question,
+    });
+    updated_chat.messages.push(FollowUpMessage {
+        role: ChatRole::Assistant,
+        content: reply.clone(),
+    });
+
+    if still_same_lookup {
+        state.set_popup_chat(updated_chat.clone());
+    }
+
+    Ok(FollowUpReply {
+        reply,
+        provider_used,
+        chat: updated_chat,
+    })
 }
 
 #[tauri::command]
@@ -159,6 +247,7 @@ pub fn is_companion_maximized(app: AppHandle) -> bool {
 
 pub const EVENT_NAVIGATE_TAB: &str = "clair://navigate-tab";
 pub const EVENT_CARDS_CHANGED: &str = "clair://cards-changed";
+pub const EVENT_CHATS_CHANGED: &str = "clair://chats-changed";
 pub const EVENT_THEME_CHANGED: &str = "clair://theme-changed";
 pub const EVENT_VOICE_INSTALL_PROGRESS: &str = "clair://voice-install-progress";
 pub const EVENT_OCR_INSTALL_PROGRESS: &str = "clair://ocr-install-progress";
@@ -569,6 +658,106 @@ pub fn list_lookup_history(
 #[tauri::command]
 pub fn clear_lookup_history(state: State<'_, AppState>) -> Result<(), CommandError> {
     state.storage.clear_history().map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn save_followup_chat(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SavedFollowUpChat, CommandError> {
+    let LookupSnapshot::Ready { result: active } = state.get_latest_lookup() else {
+        return Err(CommandError::internal(
+            "No active lookup available to save this chat.",
+        ));
+    };
+
+    let mut chat_state = state.get_popup_chat();
+    if chat_state.messages.is_empty() {
+        return Err(CommandError::internal(
+            "Ask at least one follow-up question before saving the chat.",
+        ));
+    }
+
+    let now = Utc::now();
+    let chat_id = chat_state
+        .saved_chat_id
+        .clone()
+        .unwrap_or_else(SavedFollowUpChat::new_id);
+
+    let saved = state
+        .storage
+        .save_followup_chat(&SavedFollowUpChat {
+            id: chat_id,
+            source_lang: active.source_lang,
+            target_lang: active.target_lang,
+            phrase: active.phrase,
+            normalized_phrase: active.normalized_phrase,
+            context: active.context,
+            explanation: active.explanation,
+            messages: chat_state.messages.clone(),
+            created_at: now,
+            updated_at: now,
+        })
+        .map_err(CommandError::from)?;
+
+    chat_state.saved_chat_id = Some(saved.id.clone());
+    chat_state.saved_message_count = saved.messages.len();
+    state.set_popup_chat(chat_state);
+
+    let _ = app.emit(EVENT_CHATS_CHANGED, ());
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn list_followup_chats(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<SavedFollowUpChat>, CommandError> {
+    state
+        .storage
+        .list_followup_chats(limit.unwrap_or(100))
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn delete_followup_chat(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    chat_id: String,
+) -> Result<(), CommandError> {
+    state
+        .storage
+        .delete_followup_chat(&chat_id)
+        .map_err(CommandError::from)?;
+
+    let mut chat_state = state.get_popup_chat();
+    if chat_state.saved_chat_id.as_deref() == Some(chat_id.as_str()) {
+        chat_state.saved_chat_id = None;
+        chat_state.saved_message_count = 0;
+        state.set_popup_chat(chat_state);
+    }
+
+    let _ = app.emit(EVENT_CHATS_CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_followup_chats(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    state
+        .storage
+        .clear_followup_chats()
+        .map_err(CommandError::from)?;
+
+    let mut chat_state = state.get_popup_chat();
+    chat_state.saved_chat_id = None;
+    chat_state.saved_message_count = 0;
+    state.set_popup_chat(chat_state);
+
+    let _ = app.emit(EVENT_CHATS_CHANGED, ());
+    Ok(())
 }
 
 #[tauri::command]

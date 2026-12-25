@@ -1,4 +1,4 @@
-# Clair (v1.1.0)
+# Clair (v1.1.1)
 
 **Clair** is a local-first Windows desktop background language-context assistant and Anki-style spaced-repetition studio built in **Rust + Tauri v2 + React/TypeScript**.
 
@@ -8,7 +8,7 @@ Started with **French → English**, designed from day one with `(source_lang, t
 
 ---
 
-## Key Features (1.1.0)
+## Key Features (1.1.1)
 
 - **Instant Background Lookup (`Ctrl+Alt+T`):** Runs silently in the Windows system tray as a lightweight single-instance service (~15–25 MB idle RAM with zero background WebView2 processes when windows are closed), with automatic language detection across Latin, Arabic, Japanese, Korean, Chinese, Cyrillic, and more.
 - **100% Local On-Device Screen OCR:** Drag over unselectable text in images, PDFs, videos, or games to recognize text locally on CPU (PaddleOCR PP-OCRv5 mobile ONNX models via dynamically downloaded ONNX Runtime — zero screenshots uploaded to AI APIs, zero installer bloat). Install only the script packs you need (`Latin & European`, `Arabic`, `Chinese & Japanese`, `Cyrillic`, `Korean`) in **Extras**.
@@ -19,7 +19,8 @@ Started with **French → English**, designed from day one with `(source_lang, t
   2. CC-licensed native-speaker human recordings from Wikimedia Commons / Lingua Libre
   3. One-click in-app offline neural voice installer (Piper ONNX: French, Arabic, English, Spanish, German, Italian — right inside **Extras** with live progress bar)
   4. Native YouGlish WebView2 viewer with an integrated `← Back to Clair` bar for real native-speaker YouTube clips
-- **Anki-Style FSRS Spaced Repetition:** Full `rs-fsrs` scheduling (`Again [1]`, `Hard [2]`, `Good [3]`, `Easy [4]`) with live next-interval previews, Space-to-flip keyboard controls, Deck search/editing, and Lookup History.
+- **Anki-Style FSRS Spaced Repetition:** Full `rs-fsrs` scheduling (`Again [1]`, `Hard [2]`, `Good [3]`, `Easy [4]`) with live next-interval previews, Space-to-flip keyboard controls, Deck search/editing, and Lookup History with separate **Saved chats**.
+- **Follow-Up Chat & Sentence Corrections:** Ask multi-turn follow-up questions in the popup without overriding the original explanation (with optional **Save chat** / **Update chat** into History), and see genuine spelling, accent, or grammar mistakes highlighted inline with the corrected sentence in **Grammar & Nuance**.
 - **Warm Editorial Alabaster & Midnight Ink Themes:** Light & Dark themes synced live across both the Companion Studio and floating Lookup Popup, with offline-bundled `Cinzel` and `Inter` typography.
 - **100% Local-First Privacy:** Flashcards and lookup cache live locally in `%APPDATA%\Clair\clair.db` with one-click Anki CSV and full JSON backup exports; API keys live exclusively in Windows Credential Manager.
 
@@ -31,7 +32,7 @@ All domain rules sit in pure Rust at the center, while OS APIs, SQLite, HTTP, au
 
 ```text
 french_app/
-├── Cargo.toml                   # Virtual Cargo workspace (v1.1.0) + strict pedantic lints + release profile
+├── Cargo.toml                   # Virtual Cargo workspace (v1.1.1) + strict pedantic lints + release profile
 ├── crates/
 │   ├── audio/                   # Zero-token human audio: permanent disk cache, Wikimedia/Lingua Libre, & Piper ONNX
 │   ├── core/                    # Pure domain models, UTF-8 guardrails, FSRS scheduler, & core traits

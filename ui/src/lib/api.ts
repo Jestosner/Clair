@@ -11,6 +11,7 @@ import type {
   CommandError,
   Explanation,
   Flashcard,
+  FollowUpReply,
   LookupHistoryEntry,
   LookupResult,
   LookupSnapshot,
@@ -18,8 +19,10 @@ import type {
   OcrInstallProgress,
   OcrPreviewPayload,
   OcrStatus,
+  PopupChatState,
   RatingPreview,
   ReviewRating,
+  SavedFollowUpChat,
   ServiceStatus,
   StudyStats,
   UpdateFlashcard,
@@ -32,6 +35,7 @@ export type CompanionTab = "review" | "deck" | "history" | "extras" | "settings"
 export const EVENT_LOOKUP_UPDATED = "clair://lookup-updated";
 export const EVENT_NAVIGATE_TAB = "clair://navigate-tab";
 export const EVENT_CARDS_CHANGED = "clair://cards-changed";
+export const EVENT_CHATS_CHANGED = "clair://chats-changed";
 export const EVENT_THEME_CHANGED = "clair://theme-changed";
 export const EVENT_VOICE_INSTALL_PROGRESS = "clair://voice-install-progress";
 export const EVENT_OCR_INSTALL_PROGRESS = "clair://ocr-install-progress";
@@ -50,6 +54,7 @@ export function parseCommandError(err: unknown): CommandError {
 
 export const clairApi = {
   getLatestLookup: () => invoke<LookupSnapshot>("get_latest_lookup"),
+  getPopupChat: () => invoke<PopupChatState>("get_popup_chat"),
 
   onLookupUpdated: (handler: (snapshot: LookupSnapshot) => void): Promise<UnlistenFn> =>
     listen<LookupSnapshot>(EVENT_LOOKUP_UPDATED, (event) => handler(event.payload)),
@@ -59,6 +64,9 @@ export const clairApi = {
 
   onCardsChanged: (handler: () => void): Promise<UnlistenFn> =>
     listen<void>(EVENT_CARDS_CHANGED, () => handler()),
+
+  onChatsChanged: (handler: () => void): Promise<UnlistenFn> =>
+    listen<void>(EVENT_CHATS_CHANGED, () => handler()),
 
   onThemeChanged: (handler: (theme: "light" | "dark") => void): Promise<UnlistenFn> =>
     listen<"light" | "dark">(EVENT_THEME_CHANGED, (event) => handler(event.payload)),
@@ -99,6 +107,16 @@ export const clairApi = {
         forceRefresh: input.forceRefresh ?? false,
       },
     }),
+
+  askFollowUp: (question: string) =>
+    invoke<FollowUpReply>("ask_follow_up", { input: { question } }),
+
+  saveFollowupChat: () => invoke<SavedFollowUpChat>("save_followup_chat"),
+  listFollowupChats: (limit = 100) =>
+    invoke<SavedFollowUpChat[]>("list_followup_chats", { limit }),
+  deleteFollowupChat: (chatId: string) =>
+    invoke<void>("delete_followup_chat", { chatId }),
+  clearFollowupChats: () => invoke<void>("clear_followup_chats"),
 
   triggerHotkeyLookupNow: () => invoke<void>("trigger_hotkey_lookup_now"),
   setPopupPinned: (pinned: boolean) => invoke<void>("set_popup_pinned", { pinned }),

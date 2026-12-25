@@ -1,14 +1,14 @@
 use std::time::Duration;
 
 use clair_core::{
-    AiProvider, BoxFuture, CoreError, DEFAULT_GROQ_MODEL, ExplainRequest, Explanation,
-    normalize_groq_model,
+    AiProvider, BoxFuture, ChatRole, CoreError, DEFAULT_GROQ_MODEL, ExplainRequest, Explanation,
+    FollowUpRequest, normalize_groq_model,
 };
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::{classify_http_error, parse_explanation_json, prompt};
+use crate::{classify_http_error, parse_explanation_json, prompt, strip_think_block};
 
 /// Official Groq OpenAI-compatible REST API host.
 pub const DEFAULT_GROQ_BASE_URL: &str = "https://api.groq.com/openai";
@@ -97,6 +97,79 @@ impl GroqProvider {
 
         self.send_chat_with_json_fallback(&endpoint, api_key, &model, &messages)
             .await
+    }
+
+    async fn follow_up_inner(&self, request: &FollowUpRequest) -> Result<String, CoreError> {
+        let api_key = self.config.api_key.trim();
+        if api_key.is_empty() {
+            return Err(CoreError::AiAuthMissing);
+        }
+
+        let model = normalize_groq_model(&self.config.model);
+        let endpoint = format!(
+            "{}/v1/chat/completions",
+            self.config.base_url.trim_end_matches('/')
+        );
+
+        let mut messages = Vec::with_capacity(request.history.len() + 2);
+        messages.push(ChatMessage {
+            role: "system",
+            content: prompt::build_follow_up_system_instruction(request),
+        });
+        for turn in &request.history {
+            let trimmed = turn.content.trim();
+            if !trimmed.is_empty() {
+                messages.push(ChatMessage {
+                    role: match turn.role {
+                        ChatRole::User => "user",
+                        ChatRole::Assistant => "assistant",
+                    },
+                    content: trimmed.to_owned(),
+                });
+            }
+        }
+        messages.push(ChatMessage {
+            role: "user",
+            content: request.question.trim().to_owned(),
+        });
+
+        let body = ChatCompletionRequest {
+            model: &model,
+            temperature: 0.3,
+            reasoning_effort: reasoning_effort_for_model(&model),
+            response_format: None,
+            messages: &messages,
+        };
+
+        let raw_text = match self.send_chat(&endpoint, api_key, &body).await {
+            Ok(text) => text,
+            Err(SendChatError::BadRequest(first_err)) => {
+                warn!(
+                    model = %model,
+                    error = %first_err,
+                    "Groq rejected reasoning_effort for follow-up; retrying without it"
+                );
+                let fallback_body = ChatCompletionRequest {
+                    model: &model,
+                    temperature: 0.3,
+                    reasoning_effort: None,
+                    response_format: None,
+                    messages: &messages,
+                };
+                self.send_chat(&endpoint, api_key, &fallback_body)
+                    .await
+                    .map_err(SendChatError::into_core)?
+            }
+            Err(other) => return Err(other.into_core()),
+        };
+
+        let cleaned = strip_think_block(raw_text.trim()).trim();
+        if cleaned.is_empty() {
+            return Err(CoreError::AiProvider(
+                "Groq returned an empty follow-up answer".to_owned(),
+            ));
+        }
+        Ok(cleaned.to_owned())
     }
 
     async fn send_chat_with_json_fallback(
@@ -212,6 +285,13 @@ impl AiProvider for GroqProvider {
         request: &'a ExplainRequest,
     ) -> BoxFuture<'a, Result<Explanation, CoreError>> {
         Box::pin(self.explain_inner(request))
+    }
+
+    fn follow_up<'a>(
+        &'a self,
+        request: &'a FollowUpRequest,
+    ) -> BoxFuture<'a, Result<String, CoreError>> {
+        Box::pin(self.follow_up_inner(request))
     }
 }
 

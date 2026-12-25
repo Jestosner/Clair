@@ -80,7 +80,32 @@ pub fn run() {
     let cli_minimized = std::env::args().any(|arg| arg == "--minimized" || arg == "--background");
     let start_minimized = cli_minimized || initial_settings.start_minimized;
 
-    let builder = tauri::Builder::default()
+    let builder = build_tauri_builder(app_state, initial_hotkey, start_minimized);
+
+    match builder.build(tauri::generate_context!()) {
+        Ok(app) => {
+            app.run(|_app_handle, event| {
+                if let RunEvent::ExitRequested { api, code, .. } = event
+                    && code.is_none()
+                {
+                    // Keep Clair running silently in the system tray with zero WebView2 processes
+                    // when all windows are closed. Explicit `app.exit(0)` passes `Some(0)` and exits.
+                    api.prevent_exit();
+                }
+            });
+        }
+        Err(err) => {
+            error!(error = %err, "error building Clair desktop application");
+        }
+    }
+}
+
+fn build_tauri_builder(
+    app_state: AppState,
+    initial_hotkey: String,
+    start_minimized: bool,
+) -> tauri::Builder<tauri::Wry> {
+    tauri::Builder::default()
         // Single-instance guard ensures Clair runs cleanly as a single background service:
         // launching Clair again focuses the existing instance instead of spawning duplicates.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -105,7 +130,13 @@ pub fn run() {
         .on_window_event(handle_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_latest_lookup,
+            commands::get_popup_chat,
             commands::explain_text,
+            commands::ask_follow_up,
+            commands::save_followup_chat,
+            commands::list_followup_chats,
+            commands::delete_followup_chat,
+            commands::clear_followup_chats,
             commands::trigger_hotkey_lookup_now,
             commands::set_popup_pinned,
             commands::hide_popup,
@@ -158,24 +189,7 @@ pub fn run() {
             commands::get_update_status,
             commands::check_for_update,
             commands::open_external_url,
-        ]);
-
-    match builder.build(tauri::generate_context!()) {
-        Ok(app) => {
-            app.run(|_app_handle, event| {
-                if let RunEvent::ExitRequested { api, code, .. } = event
-                    && code.is_none()
-                {
-                    // Keep Clair running silently in the system tray with zero WebView2 processes
-                    // when all windows are closed. Explicit `app.exit(0)` passes `Some(0)` and exits.
-                    api.prevent_exit();
-                }
-            });
-        }
-        Err(err) => {
-            error!(error = %err, "error building Clair desktop application");
-        }
-    }
+        ])
 }
 
 fn setup_app(

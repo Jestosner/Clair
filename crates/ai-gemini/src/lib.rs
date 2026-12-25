@@ -8,7 +8,8 @@ mod schema;
 use std::time::Duration;
 
 use clair_core::{
-    AiProvider, BoxFuture, CoreError, DEFAULT_GEMINI_MODEL, ExplainRequest, Explanation,
+    AiProvider, BoxFuture, ChatRole, CoreError, DEFAULT_GEMINI_MODEL, ExplainRequest, Explanation,
+    FollowUpRequest,
 };
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,7 @@ impl GeminiProvider {
 
         let body = GenerateContentRequest {
             system_instruction: Content {
+                role: None,
                 parts: vec![Part {
                     text: prompt::build_system_instruction(
                         &request.source_lang,
@@ -101,6 +103,7 @@ impl GeminiProvider {
                 }],
             },
             contents: vec![Content {
+                role: Some("user"),
                 parts: vec![Part {
                     text: prompt::build_user_prompt(request),
                 }],
@@ -108,11 +111,81 @@ impl GeminiProvider {
             generation_config: GenerationConfig {
                 temperature: 0.2,
                 response_mime_type: "application/json",
-                response_schema: schema::explanation_response_schema(),
+                response_schema: Some(schema::explanation_response_schema()),
             },
         };
 
-        self.send_generate_content(&endpoint, api_key, &body).await
+        let raw_text = self
+            .send_generate_content(&endpoint, api_key, &body)
+            .await?;
+        parse_explanation_json(&raw_text)
+    }
+
+    async fn follow_up_inner(&self, request: &FollowUpRequest) -> Result<String, CoreError> {
+        let api_key = self.config.api_key.trim();
+        if api_key.is_empty() {
+            return Err(CoreError::AiAuthMissing);
+        }
+
+        let model = self.config.model.trim();
+        if model.is_empty() {
+            return Err(CoreError::AiProvider(
+                "Gemini model ID cannot be empty".to_owned(),
+            ));
+        }
+
+        let endpoint = format!(
+            "{}/v1beta/models/{model}:generateContent",
+            self.config.base_url.trim_end_matches('/')
+        );
+
+        let mut contents: Vec<Content> = request
+            .history
+            .iter()
+            .filter(|m| !m.content.trim().is_empty())
+            .map(|m| Content {
+                role: Some(match m.role {
+                    ChatRole::User => "user",
+                    ChatRole::Assistant => "model",
+                }),
+                parts: vec![Part {
+                    text: m.content.trim().to_owned(),
+                }],
+            })
+            .collect();
+
+        contents.push(Content {
+            role: Some("user"),
+            parts: vec![Part {
+                text: request.question.trim().to_owned(),
+            }],
+        });
+
+        let body = GenerateContentRequest {
+            system_instruction: Content {
+                role: None,
+                parts: vec![Part {
+                    text: prompt::build_follow_up_system_instruction(request),
+                }],
+            },
+            contents,
+            generation_config: GenerationConfig {
+                temperature: 0.3,
+                response_mime_type: "text/plain",
+                response_schema: None,
+            },
+        };
+
+        let raw_text = self
+            .send_generate_content(&endpoint, api_key, &body)
+            .await?;
+        let cleaned = strip_think_block(raw_text.trim()).trim();
+        if cleaned.is_empty() {
+            return Err(CoreError::AiProvider(
+                "Gemini returned an empty follow-up answer".to_owned(),
+            ));
+        }
+        Ok(cleaned.to_owned())
     }
 
     async fn send_generate_content(
@@ -120,7 +193,7 @@ impl GeminiProvider {
         endpoint: &str,
         api_key: &str,
         body: &GenerateContentRequest,
-    ) -> Result<Explanation, CoreError> {
+    ) -> Result<String, CoreError> {
         let response = self
             .client
             .post(endpoint)
@@ -154,7 +227,7 @@ impl GeminiProvider {
             CoreError::AiProvider(format!("failed to decode Gemini response envelope: {err}"))
         })?;
 
-        let raw_text = parsed
+        parsed
             .candidates
             .into_iter()
             .next()
@@ -163,9 +236,7 @@ impl GeminiProvider {
             .and_then(|p| p.text)
             .ok_or_else(|| {
                 CoreError::AiProvider("Gemini returned an empty response candidate".to_owned())
-            })?;
-
-        parse_explanation_json(&raw_text)
+            })
     }
 }
 
@@ -175,6 +246,13 @@ impl AiProvider for GeminiProvider {
         request: &'a ExplainRequest,
     ) -> BoxFuture<'a, Result<Explanation, CoreError>> {
         Box::pin(self.explain_inner(request))
+    }
+
+    fn follow_up<'a>(
+        &'a self,
+        request: &'a FollowUpRequest,
+    ) -> BoxFuture<'a, Result<String, CoreError>> {
+        Box::pin(self.follow_up_inner(request))
     }
 }
 
@@ -228,7 +306,7 @@ pub(crate) fn parse_explanation_json(raw: &str) -> Result<Explanation, CoreError
     })
 }
 
-fn strip_think_block(text: &str) -> &str {
+pub(crate) fn strip_think_block(text: &str) -> &str {
     if let Some(after_open) = text.strip_prefix("<think>")
         && let Some(end_idx) = after_open.find("</think>")
     {
@@ -267,6 +345,8 @@ struct GenerateContentRequest {
 
 #[derive(Serialize)]
 struct Content {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<&'static str>,
     parts: Vec<Part>,
 }
 
@@ -280,7 +360,8 @@ struct Part {
 struct GenerationConfig {
     temperature: f32,
     response_mime_type: &'static str,
-    response_schema: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_schema: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -618,5 +699,122 @@ mod tests {
         assert_eq!(used, "groq:qwen/qwen3.8-27b");
         assert_eq!(explanation.meaning, "It works / sounds good");
         assert_eq!(explanation.register, Register::Casual);
+    }
+
+    #[tokio::test]
+    async fn follow_up_sends_multiturn_history_and_returns_plain_text() {
+        use clair_core::FollowUpMessage;
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1beta/models/gemini-4-hydrogen:generateContent"))
+            .and(body_string_contains("\"role\":\"model\""))
+            .and(body_string_contains("\"responseMimeType\":\"text/plain\""))
+            .and(body_string_contains("Is it rude?"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "candidates": [{
+                    "content": {
+                        "parts": [{ "text": "Yes, standing someone up is considered rude." }]
+                    }
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let provider =
+            GeminiProvider::new(GeminiConfig::new("test-key").with_base_url(server.uri()))
+                .expect("provider");
+
+        let req = FollowUpRequest {
+            phrase: "Il m'a posé un lapin".to_owned(),
+            source_lang: LanguageCode::french(),
+            target_lang: LanguageCode::english(),
+            context: None,
+            original_explanation: Explanation {
+                detected_language: Some(LanguageCode::french()),
+                meaning: "He stood me up".to_owned(),
+                literal_translation: Some("He put down a rabbit on me".to_owned()),
+                idioms: vec![],
+                register: Register::Casual,
+                grammar_notes: vec![],
+                corrected_sentence: None,
+                corrections: vec![],
+                examples: vec![],
+            },
+            history: vec![
+                FollowUpMessage {
+                    role: ChatRole::User,
+                    content: "Why 'posé'?".to_owned(),
+                },
+                FollowUpMessage {
+                    role: ChatRole::Assistant,
+                    content: "Because the idiom uses `poser` (to place down).".to_owned(),
+                },
+            ],
+            question: "Is it rude?".to_owned(),
+        };
+
+        let reply = provider.follow_up(&req).await.expect("follow-up reply");
+        assert_eq!(reply, "Yes, standing someone up is considered rude.");
+    }
+
+    #[tokio::test]
+    async fn groq_follow_up_strips_think_block_and_uses_plain_chat() {
+        use clair_core::FollowUpMessage;
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(body_string_contains("\"model\":\"qwen/qwen3.8-27b\""))
+            .and(body_string_contains("\"role\":\"assistant\""))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{
+                    "message": {
+                        "content": "<think>Quick check</think>\nYes, it is definitely casual speech."
+                    }
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let provider = GroqProvider::new(
+            GroqConfig::new("gsk_test_key")
+                .with_model("qwen/qwen3.8-27b")
+                .with_base_url(server.uri()),
+        )
+        .expect("groq provider");
+
+        let req = FollowUpRequest {
+            phrase: "Ça marche".to_owned(),
+            source_lang: LanguageCode::french(),
+            target_lang: LanguageCode::english(),
+            context: None,
+            original_explanation: Explanation {
+                detected_language: Some(LanguageCode::french()),
+                meaning: "Sounds good".to_owned(),
+                literal_translation: Some("It walks".to_owned()),
+                idioms: vec![],
+                register: Register::Casual,
+                grammar_notes: vec![],
+                corrected_sentence: None,
+                corrections: vec![],
+                examples: vec![],
+            },
+            history: vec![
+                FollowUpMessage {
+                    role: ChatRole::User,
+                    content: "Can I say this at work?".to_owned(),
+                },
+                FollowUpMessage {
+                    role: ChatRole::Assistant,
+                    content: "With teammates yes, with executives prefer `C'est entendu`."
+                        .to_owned(),
+                },
+            ],
+            question: "So it's casual?".to_owned(),
+        };
+
+        let reply = provider.follow_up(&req).await.expect("groq follow-up");
+        assert_eq!(reply, "Yes, it is definitely casual speech.");
     }
 }

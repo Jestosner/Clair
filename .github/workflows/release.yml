@@ -74,16 +74,14 @@ jobs:
             - **`Clair_*_x64_en-US.msi`** — Standard Windows MSI package.
 
             ### Added
-            - **100% local on-device Screen OCR:** Drag over unselectable text in images, PDFs, or videos to extract text locally on CPU (`PP-OCRv5` mobile ONNX models via dynamically downloaded ONNX Runtime — zero screenshots sent to AI APIs) across Latin/European, Arabic (with RTL reordering), Chinese & Japanese, Cyrillic, and Korean scripts.
-            - **Dedicated Extras tab:** Centralizes optional offline downloads (**Screen OCR Languages** and **Human Pronunciation & Offline Voice**) so you only download the packs you use and keep installer and disk size minimal.
-            - **Dedicated Updates tab & signed auto-updater:** Check for updates, read release notes, and install cryptographically signed updates directly inside Clair (with GitHub Releases API fallback and live sidebar indicator dot).
+            - **Multi-turn follow-up chat in the popup:** Follow-up questions now appear in a conversational chat thread below the original explanation instead of overwriting it, with safe inline formatting, RTL support, and retry on failed turns.
+            - **Optional saved chats in History:** Added a **Save chat** / **Update chat** button in the popup and a dedicated **Saved chats** tab inside **History** (SQLite migration v2, completely separate from plain lookup definitions, with per-chat delete and isolated clear controls).
+            - **Sentence mistake highlighting & corrected version:** **Grammar & Nuance** now highlights genuine spelling, accent, conjugation, agreement, or grammar mistakes inline, shows the full **Corrected** sentence with audio playback, and breaks down each fix with a concise reason (plus a fix-count badge when collapsed).
 
             ### Changed
-            - **Ultra-low idle background RAM:** Windows (`Studio`, `Popup`, `OCR`, `Real Clips`) are now created lazily on demand and destroyed when closed or idle, and idle OCR ONNX sessions unload automatically — cutting background tray RAM from ~300 MB down to ~15–25 MB with zero resident WebView2 processes.
-            - **Streamlined Settings:** Relocated offline voice management to **Extras** and update status checks to **Updates**.
+            - Follow-up answers now use a dedicated plain-text multi-turn AI path across Gemini and Groq failover chains so replies feel natural and preserve the highlighted lookup unchanged.
 
             ### Removed
-            - Removed image-to-AI vision uploads completely (Screen OCR now extracts text locally and routes through standard text lookup + SQLite cache).
-            - Removed static ONNX Runtime / `DirectML.dll` bundling from the app binary so the Windows installer stays lightweight.
+            - Removed the old follow-up behavior that replaced the original highlighted explanation card in the popup.
           releaseDraft: false
           prerelease: false

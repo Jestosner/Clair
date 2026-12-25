@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   BookmarkCheck,
@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  MessageSquare,
   MessageSquarePlus,
   Pin,
   PinOff,
@@ -17,12 +18,24 @@ import {
 
 import { clairApi, parseCommandError } from "../lib/api";
 import { useTheme } from "../lib/theme";
-import type { CommandError, LookupResult, LookupSnapshot, NewFlashcard } from "../types/clair";
+import type {
+  CommandError,
+  LookupResult,
+  LookupSnapshot,
+  NewFlashcard,
+  PopupChatState,
+} from "../types/clair";
 import { BrandAppIcon, BrandLogoLockup } from "./BrandMark";
 import { ExplanationCard } from "./ExplanationCard";
+import { FollowUpChat } from "./FollowUpChat";
 
 const COMPACT_HEIGHT = 520;
 const EXPANDED_HEIGHT = 690;
+const EMPTY_CHAT: PopupChatState = {
+  messages: [],
+  savedChatId: null,
+  savedMessageCount: 0,
+};
 
 export function PopupView() {
   useTheme();
@@ -32,11 +45,32 @@ export function PopupView() {
   const [pinned, setPinned] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
-  // Follow-up input state
+  // Follow-up chat state (never overrides the original highlighted explanation)
   const [showFollowUp, setShowFollowUp] = useState(false);
   const [followUp, setFollowUp] = useState("");
+  const [chatState, setChatState] = useState<PopupChatState>(EMPTY_CHAT);
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<{ question: string; error: CommandError } | null>(
+    null,
+  );
+  const [chatSaveStatus, setChatSaveStatus] = useState<"idle" | "saving">("idle");
+  const [chatSaveError, setChatSaveError] = useState<string | null>(null);
   const [manualInput, setManualInput] = useState("");
   const [busyExplain, setBusyExplain] = useState(false);
+
+  const lookupGenRef = useRef(0);
+  const followUpInputRef = useRef<HTMLInputElement | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const resetChatUi = () => {
+    setChatState(EMPTY_CHAT);
+    setPendingQuestion(null);
+    setChatError(null);
+    setChatSaveStatus("idle");
+    setChatSaveError(null);
+    setShowFollowUp(false);
+    setFollowUp("");
+  };
 
   // Save Drawer state (Figma Popup Flow / 06)
   const [saveOpen, setSaveOpen] = useState(false);
@@ -68,27 +102,45 @@ export function PopupView() {
     const unlistenPromise = clairApi
       .onLookupUpdated((next) => {
         if (!active) return;
+        lookupGenRef.current += 1;
         setSnapshot(next);
         setSaveOpen(false);
         setSaveStatus("idle");
         setSaveError(null);
-        setShowFollowUp(false);
-        setFollowUp("");
+        resetChatUi();
         setExpanded(false);
         void clairApi.resizePopup(COMPACT_HEIGHT).catch(() => {});
       })
       .catch(() => () => {});
 
-    // Hydrate latest snapshot AFTER registering the listener so a lazily created popup never
-    // misses a fast cached lookup transition.
+    // Hydrate latest snapshot + active chat AFTER registering the listener so a lazily created
+    // popup never misses a fast cached lookup transition.
     void unlistenPromise.then(() =>
-      clairApi
-        .getLatestLookup()
-        .then((initial) => {
-          if (active) setSnapshot(initial);
+      Promise.all([clairApi.getLatestLookup(), clairApi.getPopupChat()])
+        .then(([initial, initialChat]) => {
+          if (!active) return;
+          setSnapshot(initial);
+          if (initial.status === "ready" && initialChat.messages.length > 0) {
+            setChatState(initialChat);
+            setShowFollowUp(true);
+            setExpanded(true);
+            void clairApi.resizePopup(EXPANDED_HEIGHT).catch(() => {});
+          }
         })
         .catch(() => {}),
     );
+
+    const unlistenChatsPromise = clairApi
+      .onChatsChanged(() => {
+        if (!active) return;
+        void clairApi
+          .getPopupChat()
+          .then((fresh) => {
+            if (active) setChatState(fresh);
+          })
+          .catch(() => {});
+      })
+      .catch(() => () => {});
 
     void clairApi
       .getSettings()
@@ -100,8 +152,15 @@ export function PopupView() {
     return () => {
       active = false;
       void unlistenPromise.then((unlisten) => unlisten());
+      void unlistenChatsPromise.then((unlisten) => unlisten());
     };
   }, []);
+
+  useEffect(() => {
+    if (chatState.messages.length > 0 || pendingQuestion || chatError) {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [chatState.messages.length, pendingQuestion, chatError]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -136,12 +195,13 @@ export function PopupView() {
   const runExplain = async (opts: {
     phrase: string;
     context?: string | null;
-    followUpQuestion?: string | null;
-    previousExplanation?: LookupResult["explanation"] | null;
     forceRefresh?: boolean;
   }) => {
+    const gen = lookupGenRef.current + 1;
+    lookupGenRef.current = gen;
     setBusyExplain(true);
     setSaveError(null);
+    resetChatUi();
     setSnapshot({
       status: "loading",
       phrase: opts.phrase,
@@ -150,22 +210,67 @@ export function PopupView() {
     });
     try {
       const result = await clairApi.explainText(opts);
+      if (lookupGenRef.current !== gen) return;
       setSnapshot({ status: "ready", result });
-      setFollowUp("");
       setManualInput("");
-      if (opts.followUpQuestion) {
-        setShowFollowUp(false);
-        setExpanded(true);
-        void clairApi.resizePopup(EXPANDED_HEIGHT).catch(() => {});
-      }
     } catch (err) {
+      if (lookupGenRef.current !== gen) return;
       setSnapshot({
         status: "error",
         phrase: opts.phrase,
         error: parseCommandError(err),
       });
     } finally {
-      setBusyExplain(false);
+      if (lookupGenRef.current === gen) {
+        setBusyExplain(false);
+      }
+    }
+  };
+
+  const sendFollowUp = async (rawQuestion: string) => {
+    const question = rawQuestion.trim();
+    if (!question || pendingQuestion) return;
+
+    const gen = lookupGenRef.current;
+    setPendingQuestion(question);
+    setChatError(null);
+    setChatSaveError(null);
+    setFollowUp("");
+    setShowFollowUp(true);
+    if (!expanded) {
+      setExpanded(true);
+      void clairApi.resizePopup(EXPANDED_HEIGHT).catch(() => {});
+    }
+
+    try {
+      const reply = await clairApi.askFollowUp(question);
+      if (lookupGenRef.current !== gen) return;
+      setChatState(reply.chat);
+    } catch (err) {
+      if (lookupGenRef.current !== gen) return;
+      setChatError({ question, error: parseCommandError(err) });
+    } finally {
+      if (lookupGenRef.current === gen) {
+        setPendingQuestion(null);
+      }
+    }
+  };
+
+  const handleSaveChat = async () => {
+    if (chatSaveStatus === "saving" || chatState.messages.length === 0) return;
+    setChatSaveStatus("saving");
+    setChatSaveError(null);
+    try {
+      const saved = await clairApi.saveFollowupChat();
+      setChatState((prev) => ({
+        ...prev,
+        savedChatId: saved.id,
+        savedMessageCount: saved.messages.length,
+      }));
+    } catch (err) {
+      setChatSaveError(parseCommandError(err).message);
+    } finally {
+      setChatSaveStatus("idle");
     }
   };
 
@@ -228,13 +333,25 @@ export function PopupView() {
   };
 
   const activeResult = snapshot.status === "ready" ? snapshot.result : null;
+  const correctionCount = activeResult?.explanation.corrections?.length ?? 0;
+  const hasCorrectedSentence = Boolean(
+    activeResult?.explanation.corrected_sentence?.trim() &&
+      activeResult.explanation.corrected_sentence.trim() !== activeResult.phrase.trim(),
+  );
+  const hasMistakes = correctionCount > 0 || hasCorrectedSentence;
   const hasExpandableDetails = Boolean(
     activeResult &&
       (activeResult.explanation.grammar_notes.length > 0 ||
+        hasMistakes ||
         activeResult.explanation.idioms.some((i) => Boolean(i.literal)) ||
         activeResult.explanation.idioms.length > 1 ||
         activeResult.explanation.examples.length > 1),
   );
+  const hasChatThread =
+    chatState.messages.length > 0 || Boolean(pendingQuestion) || Boolean(chatError);
+  const isChatSavedCurrent =
+    Boolean(chatState.savedChatId) && chatState.messages.length <= chatState.savedMessageCount;
+  const showFollowUpBar = showFollowUp || hasChatThread;
 
   return (
     <div className="h-screen w-screen bg-transparent p-[10px]">
@@ -581,7 +698,7 @@ export function PopupView() {
           </form>
         )}
 
-        {/* STATES 3, 4, 7, 8: READY (Compact / Expanded / Follow-up / Saved) */}
+        {/* STATES 3, 4, 7, 8: READY (Compact / Expanded / Follow-up Chat / Saved) */}
         {activeResult && !saveOpen && (
           <div className="flex flex-col gap-[14px]">
             <ExplanationCard
@@ -592,65 +709,126 @@ export function PopupView() {
               expanded={expanded}
             />
 
-            {/* State 7: Inline Ask Follow-up Bar (Figma Popup Flow / 07) */}
-            {showFollowUp ? (
+            {hasExpandableDetails && (
+              <button
+                type="button"
+                onClick={() => void toggleExpand()}
+                className={`flex w-full items-center justify-between rounded-[8px] px-[12px] py-[8px] transition-colors ${
+                  expanded
+                    ? "bg-[var(--clair-bg-subtle)] text-[var(--clair-text-secondary)] hover:bg-[var(--clair-bg-subtle-hover)]"
+                    : "border border-[var(--clair-border-brand)] bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)] hover:bg-[var(--clair-bg-brand-soft-hover)]"
+                }`}
+              >
+                <span className="flex items-center gap-[6px]">
+                  {!expanded && (
+                    <Sparkles className="size-[13px] text-[var(--clair-bg-saffron-solid)]" />
+                  )}
+                  <span className="text-[11px] font-semibold leading-[14px] tracking-[0.2px]">
+                    {expanded ? "Show less" : "Expand grammar & nuances"}
+                  </span>
+                  {!expanded && hasMistakes && (
+                    <span className="rounded-full border border-[var(--clair-border-rose)] bg-[var(--clair-bg-rose-soft)] px-[6px] py-[1px] text-[9.5px] font-semibold text-[var(--clair-text-rose)]">
+                      {correctionCount > 0
+                        ? `${correctionCount} ${correctionCount === 1 ? "fix" : "fixes"}`
+                        : "Correction"}
+                    </span>
+                  )}
+                </span>
+                {expanded ? (
+                  <ChevronUp className="size-[14px]" />
+                ) : (
+                  <ChevronDown className="size-[14px]" />
+                )}
+              </button>
+            )}
+
+            {/* Follow-up Chat Thread (original explanation above always stays intact) */}
+            {hasChatThread && (
+              <div className="flex flex-col gap-[10px] border-t border-[var(--clair-border-subtle)] pt-[12px]">
+                <div className="flex items-center justify-between gap-[8px]">
+                  <span className="inline-flex items-center gap-[5px] text-[10px] font-semibold tracking-[0.6px] text-[var(--clair-text-brand)] uppercase">
+                    <MessageSquare className="size-[12px]" />
+                    Follow-up chat
+                  </span>
+
+                  {chatState.messages.length > 0 &&
+                    (isChatSavedCurrent ? (
+                      <button
+                        type="button"
+                        onClick={() => void clairApi.openCompanionTab("history")}
+                        className="inline-flex items-center gap-[4px] rounded-[6px] bg-[var(--clair-bg-emerald-soft)] px-[8px] py-[3px] text-[10.5px] font-semibold text-[var(--clair-text-emerald)] transition hover:brightness-95 dark:hover:brightness-110"
+                      >
+                        <BookmarkCheck className="size-[11px]" />
+                        Saved in History
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={chatSaveStatus === "saving"}
+                        onClick={() => void handleSaveChat()}
+                        className="inline-flex items-center gap-[4px] rounded-[6px] border border-[var(--clair-border-brand)] bg-[var(--clair-bg-brand-soft)] px-[8px] py-[3px] text-[10.5px] font-semibold text-[var(--clair-text-brand)] transition-colors hover:bg-[var(--clair-bg-brand-solid)] hover:text-[var(--clair-text-on-brand)] disabled:opacity-50"
+                      >
+                        <BookmarkPlus className="size-[11px]" />
+                        {chatSaveStatus === "saving"
+                          ? "Saving…"
+                          : chatState.savedChatId
+                            ? "Update chat"
+                            : "Save chat"}
+                      </button>
+                    ))}
+                </div>
+
+                {chatSaveError && (
+                  <p className="text-[11px] font-medium text-[var(--clair-text-rose)]">
+                    {chatSaveError}
+                  </p>
+                )}
+
+                <FollowUpChat
+                  messages={chatState.messages}
+                  pendingQuestion={pendingQuestion}
+                  error={chatError}
+                  onRetry={(q) => void sendFollowUp(q)}
+                  variant="popup"
+                />
+              </div>
+            )}
+
+            {/* Inline Ask Follow-up Input Bar */}
+            {showFollowUpBar && (
               <form
                 className="flex items-center gap-[8px]"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!followUp.trim()) return;
-                  void runExplain({
-                    phrase: activeResult.phrase,
-                    context: activeResult.context,
-                    followUpQuestion: followUp.trim(),
-                    previousExplanation: activeResult.explanation,
-                  });
+                  void sendFollowUp(followUp);
                 }}
               >
                 <input
+                  ref={followUpInputRef}
                   type="text"
                   autoFocus
                   value={followUp}
+                  disabled={Boolean(pendingQuestion)}
                   onChange={(e) => setFollowUp(e.target.value)}
-                  placeholder="Why 'posé' instead of 'mis'?"
-                  className="h-[38px] min-w-0 flex-1 rounded-[12px] border-[1.5px] border-[var(--clair-border-brand-focus)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:outline-none"
+                  placeholder={
+                    chatState.messages.length > 0
+                      ? "Ask another follow-up…"
+                      : "Why 'posé' instead of 'mis'?"
+                  }
+                  className="h-[38px] min-w-0 flex-1 rounded-[12px] border-[1.5px] border-[var(--clair-border-brand-focus)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:outline-none disabled:opacity-60"
                 />
                 <button
                   type="submit"
-                  disabled={busyExplain || !followUp.trim()}
+                  disabled={Boolean(pendingQuestion) || !followUp.trim()}
                   aria-label="Send follow-up question"
                   className="inline-flex size-[38px] shrink-0 items-center justify-center rounded-[8px] bg-[var(--clair-bg-brand-solid)] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)] disabled:opacity-50"
                 >
                   <Send className="size-[14px]" />
                 </button>
               </form>
-            ) : (
-              hasExpandableDetails && (
-                <button
-                  type="button"
-                  onClick={() => void toggleExpand()}
-                  className={`flex w-full items-center justify-between rounded-[8px] px-[12px] py-[8px] transition-colors ${
-                    expanded
-                      ? "bg-[var(--clair-bg-subtle)] text-[var(--clair-text-secondary)] hover:bg-[var(--clair-bg-subtle-hover)]"
-                      : "border border-[var(--clair-border-brand)] bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)] hover:bg-[var(--clair-bg-brand-soft-hover)]"
-                  }`}
-                >
-                  <span className="flex items-center gap-[6px]">
-                    {!expanded && (
-                      <Sparkles className="size-[13px] text-[var(--clair-bg-saffron-solid)]" />
-                    )}
-                    <span className="text-[11px] font-semibold leading-[14px] tracking-[0.2px]">
-                      {expanded ? "Show less" : "Expand grammar & nuances"}
-                    </span>
-                  </span>
-                  {expanded ? (
-                    <ChevronUp className="size-[14px]" />
-                  ) : (
-                    <ChevronDown className="size-[14px]" />
-                  )}
-                </button>
-              )
             )}
+
+            <div ref={chatEndRef} />
           </div>
         )}
       </main>
@@ -660,9 +838,16 @@ export function PopupView() {
         <footer className="flex shrink-0 items-center justify-between border-t border-[var(--clair-border-subtle)] bg-[var(--clair-bg-canvas)] px-[14px] py-[10px]">
           <button
             type="button"
-            onClick={() => setShowFollowUp((prev) => !prev)}
+            onClick={() => {
+              if (hasChatThread) {
+                setShowFollowUp(true);
+                followUpInputRef.current?.focus();
+              } else {
+                setShowFollowUp((prev) => !prev);
+              }
+            }}
             className={`inline-flex items-center gap-[6px] rounded-[8px] px-[10px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors ${
-              showFollowUp
+              showFollowUpBar
                 ? "bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)]"
                 : "text-[var(--clair-text-secondary)] hover:bg-[var(--clair-bg-subtle)] hover:text-[var(--clair-text-primary)]"
             }`}

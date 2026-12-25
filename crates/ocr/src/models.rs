@@ -31,7 +31,7 @@ pub const DEFAULT_ORT_ARCHIVE_URL: &str = "https://files.pythonhosted.org/packag
 /// Approximate download size (MB) of the shared ONNX Runtime package.
 pub const RUNTIME_APPROX_MB: u32 = 12;
 
-const USER_AGENT: &str = "ClairLanguageApp/1.1.0 (https://github.com/Jestosner/Clair)";
+const USER_AGENT: &str = "ClairLanguageApp/1.1.1 (https://github.com/Jestosner/Clair)";
 const PROGRESS_EMIT_STEP_BYTES: u64 = 256 * 1024;
 const RUNTIME_DIR_NAME: &str = "runtime";
 

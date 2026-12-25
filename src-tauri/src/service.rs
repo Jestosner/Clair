@@ -5,8 +5,9 @@ use clair_ai_gemini::{
     FallbackAiProvider, GeminiConfig, GeminiProvider, GroqConfig, GroqProvider, ProviderEntry,
 };
 use clair_core::{
-    AppSettings, CoreError, ExplainRequest, Explanation, LanguageCode, NewLookupRecord,
-    PrimaryAiProvider, normalize_phrase, resolve_detected_language, validate_selection,
+    AppSettings, CoreError, ExplainRequest, Explanation, FollowUpRequest, LanguageCode,
+    NewLookupRecord, PrimaryAiProvider, normalize_phrase, resolve_detected_language,
+    validate_selection,
 };
 use clair_platform_win::{GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET};
 
@@ -119,6 +120,22 @@ pub async fn perform_lookup(
         existing_card_id,
         provider_used: Some(provider_used),
     })
+}
+
+/// Answers a conversational follow-up question using the configured AI failover chain
+/// without modifying the lookup cache or plain lookup history.
+pub async fn perform_follow_up(
+    state: &AppState,
+    mut request: FollowUpRequest,
+) -> Result<(String, String), CoreError> {
+    let settings = state.storage.load_settings()?;
+    request.question = validate_selection(&request.question, settings.max_selection_chars)?;
+    if request.target_lang.is_auto() {
+        request.target_lang = settings.target_lang.clone();
+    }
+
+    let chain = build_provider_chain(state, &settings)?;
+    chain.follow_up_with_source(&request).await
 }
 
 /// Builds the ordered failover chain from whichever API keys (Gemini and/or Groq) are stored
@@ -345,6 +362,8 @@ mod tests {
             idioms: vec![],
             register: Register::Casual,
             grammar_notes: vec![],
+            corrected_sentence: None,
+            corrections: vec![],
             examples: vec![],
         };
 

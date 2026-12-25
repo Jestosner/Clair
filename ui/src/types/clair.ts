@@ -15,6 +15,44 @@ export interface ExampleSentence {
   translation: string;
 }
 
+export interface SentenceCorrection {
+  original: string;
+  corrected: string;
+  reason: string;
+}
+
+export type ChatRole = "user" | "assistant";
+
+export interface FollowUpMessage {
+  role: ChatRole;
+  content: string;
+}
+
+export interface PopupChatState {
+  messages: FollowUpMessage[];
+  savedChatId: string | null;
+  savedMessageCount: number;
+}
+
+export interface FollowUpReply {
+  reply: string;
+  providerUsed: string;
+  chat: PopupChatState;
+}
+
+export interface SavedFollowUpChat {
+  id: string;
+  source_lang: string;
+  target_lang: string;
+  phrase: string;
+  normalized_phrase: string;
+  context: string | null;
+  explanation: Explanation;
+  messages: FollowUpMessage[];
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Explanation {
   detected_language?: string | null;
   meaning: string;
@@ -22,6 +60,8 @@ export interface Explanation {
   idioms: IdiomNote[];
   register: Register;
   grammar_notes: string[];
+  corrected_sentence?: string | null;
+  corrections?: SentenceCorrection[];
   examples: ExampleSentence[];
 }
 

@@ -6,10 +6,16 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: include_str!("../migrations/001_init.sql"),
-}];
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: include_str!("../migrations/001_init.sql"),
+    },
+    Migration {
+        version: 2,
+        sql: include_str!("../migrations/002_followup_chats.sql"),
+    },
+];
 
 /// Applies all pending SQL migrations atomically using SQLite's `PRAGMA user_version`.
 pub fn run_migrations(conn: &mut Connection) -> Result<(), CoreError> {

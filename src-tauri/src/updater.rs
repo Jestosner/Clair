@@ -19,7 +19,7 @@ pub const EVENT_UPDATE_STATUS: &str = "clair://update-status";
 
 const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/Jestosner/Clair/releases/latest";
-const USER_AGENT: &str = "ClairLanguageApp/1.1.0 (https://github.com/Jestosner/Clair)";
+const USER_AGENT: &str = "ClairLanguageApp/1.1.1 (https://github.com/Jestosner/Clair)";
 
 /// Current lifecycle state of Clair's automatic updater, mirrored to the Companion & Updates UI.
 #[derive(Debug, Clone, Serialize)]

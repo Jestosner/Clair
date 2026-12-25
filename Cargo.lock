@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "clair-ai-gemini"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "clair-core",
  "reqwest",
@@ -698,7 +698,7 @@ dependencies = [
 
 [[package]]
 name = "clair-audio"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64 0.22.1",
  "clair-core",
@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "clair-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "chrono",
  "rs-fsrs",
@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "clair-desktop"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -755,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "clair-ocr"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "clair-core",
  "image",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "clair-platform-win"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "arboard",
  "clair-core",
@@ -782,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "clair-storage-sqlite"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "chrono",
  "clair-core",

@@ -12,6 +12,7 @@ pub fn explanation_response_schema() -> Value {
             "idioms",
             "register",
             "grammar_notes",
+            "corrections",
             "examples"
         ],
         "properties": {
@@ -47,6 +48,24 @@ pub fn explanation_response_schema() -> Value {
             "grammar_notes": {
                 "type": "ARRAY",
                 "items": { "type": "STRING" }
+            },
+            "corrected_sentence": {
+                "type": "STRING",
+                "nullable": true,
+                "description": "Full corrected version of the highlighted excerpt if it contains genuine mistakes; null if already correct or valid casual speech/dialect."
+            },
+            "corrections": {
+                "type": "ARRAY",
+                "description": "Individual spelling, accent, conjugation, agreement, or grammar mistakes found in the highlighted excerpt. Empty when there are no mistakes.",
+                "items": {
+                    "type": "OBJECT",
+                    "required": ["original", "corrected", "reason"],
+                    "properties": {
+                        "original": { "type": "STRING" },
+                        "corrected": { "type": "STRING" },
+                        "reason": { "type": "STRING" }
+                    }
+                }
             },
             "examples": {
                 "type": "ARRAY",

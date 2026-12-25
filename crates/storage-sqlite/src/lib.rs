@@ -9,8 +9,8 @@ use std::sync::{Mutex, MutexGuard};
 use chrono::{DateTime, TimeZone, Utc};
 use clair_core::{
     AppSettings, CardId, CardState, CoreError, ExampleSentence, Explanation, Flashcard,
-    LanguageCode, LookupHistoryEntry, NewLookupRecord, Register, ReviewRecord, SrsState, Storage,
-    StudyStats, UpdateFlashcard, normalize_phrase,
+    FollowUpMessage, LanguageCode, LookupHistoryEntry, NewLookupRecord, Register, ReviewRecord,
+    SavedFollowUpChat, SrsState, Storage, StudyStats, UpdateFlashcard, normalize_phrase,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -184,6 +184,94 @@ impl Storage for SqliteStorage {
     fn clear_history(&self) -> Result<(), CoreError> {
         let conn = self.lock_conn()?;
         conn.execute("DELETE FROM lookup_history", [])
+            .map_err(map_db_err)?;
+        Ok(())
+    }
+
+    fn save_followup_chat(&self, chat: &SavedFollowUpChat) -> Result<SavedFollowUpChat, CoreError> {
+        let conn = self.lock_conn()?;
+        let explanation_json = serde_json::to_string(&chat.explanation)
+            .map_err(|err| CoreError::Storage(format!("failed to serialize explanation: {err}")))?;
+        let messages_json = serde_json::to_string(&chat.messages).map_err(|err| {
+            CoreError::Storage(format!("failed to serialize follow-up messages: {err}"))
+        })?;
+        let created_ts = chat.created_at.to_rfc3339();
+        let updated_ts = chat.updated_at.to_rfc3339();
+
+        conn.execute(
+            "INSERT INTO followup_chats (
+                 id, source_lang, target_lang, phrase, normalized_phrase, context,
+                 explanation_json, messages_json, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO UPDATE SET
+                 messages_json = excluded.messages_json,
+                 updated_at = excluded.updated_at",
+            params![
+                &chat.id,
+                chat.source_lang.as_str(),
+                chat.target_lang.as_str(),
+                &chat.phrase,
+                &chat.normalized_phrase,
+                &chat.context,
+                &explanation_json,
+                &messages_json,
+                &created_ts,
+                &updated_ts,
+            ],
+        )
+        .map_err(map_db_err)?;
+
+        let saved_created_at: String = conn
+            .query_row(
+                "SELECT created_at FROM followup_chats WHERE id = ?1",
+                params![&chat.id],
+                |row| row.get(0),
+            )
+            .map_err(map_db_err)?;
+
+        let mut persisted = chat.clone();
+        persisted.created_at = parse_utc(&saved_created_at)?;
+        Ok(persisted)
+    }
+
+    fn list_followup_chats(&self, limit: usize) -> Result<Vec<SavedFollowUpChat>, CoreError> {
+        let conn = self.lock_conn()?;
+        let limit_i64 = i64::try_from(limit).unwrap_or(100);
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, source_lang, target_lang, phrase, normalized_phrase, context,
+                        explanation_json, messages_json, created_at, updated_at
+                 FROM followup_chats
+                 ORDER BY updated_at DESC, id DESC
+                 LIMIT ?1",
+            )
+            .map_err(map_db_err)?;
+
+        let rows = stmt
+            .query_map(params![limit_i64], row_to_followup_chat)
+            .map_err(map_db_err)?;
+
+        let mut chats = Vec::new();
+        for row in rows {
+            chats.push(row.map_err(map_db_err)??);
+        }
+        Ok(chats)
+    }
+
+    fn delete_followup_chat(&self, id: &str) -> Result<(), CoreError> {
+        let conn = self.lock_conn()?;
+        let affected = conn
+            .execute("DELETE FROM followup_chats WHERE id = ?1", params![id])
+            .map_err(map_db_err)?;
+        if affected == 0 {
+            return Err(CoreError::NotFound(format!("follow-up chat {id}")));
+        }
+        Ok(())
+    }
+
+    fn clear_followup_chats(&self) -> Result<(), CoreError> {
+        let conn = self.lock_conn()?;
+        conn.execute("DELETE FROM followup_chats", [])
             .map_err(map_db_err)?;
         Ok(())
     }
@@ -719,6 +807,40 @@ fn row_to_history_entry(row: &Row<'_>) -> rusqlite::Result<Result<LookupHistoryE
     Ok(parsed)
 }
 
+fn row_to_followup_chat(row: &Row<'_>) -> rusqlite::Result<Result<SavedFollowUpChat, CoreError>> {
+    let id: String = row.get(0)?;
+    let source_lang_str: String = row.get(1)?;
+    let target_lang_str: String = row.get(2)?;
+    let phrase: String = row.get(3)?;
+    let normalized_phrase: String = row.get(4)?;
+    let context: Option<String> = row.get(5)?;
+    let explanation_json: String = row.get(6)?;
+    let messages_json: String = row.get(7)?;
+    let created_at_str: String = row.get(8)?;
+    let updated_at_str: String = row.get(9)?;
+
+    let parsed = (|| -> Result<SavedFollowUpChat, CoreError> {
+        let messages: Vec<FollowUpMessage> =
+            serde_json::from_str(&messages_json).map_err(|err| {
+                CoreError::Storage(format!("corrupt follow-up messages JSON in SQLite: {err}"))
+            })?;
+        Ok(SavedFollowUpChat {
+            id,
+            source_lang: LanguageCode::new(&source_lang_str)?,
+            target_lang: LanguageCode::new(&target_lang_str)?,
+            phrase,
+            normalized_phrase,
+            context,
+            explanation: deserialize_explanation(&explanation_json)?,
+            messages,
+            created_at: parse_utc(&created_at_str)?,
+            updated_at: parse_utc(&updated_at_str)?,
+        })
+    })();
+
+    Ok(parsed)
+}
+
 fn parse_utc(raw: &str) -> Result<DateTime<Utc>, CoreError> {
     DateTime::parse_from_rfc3339(raw)
         .map(|dt| dt.with_timezone(&Utc))
@@ -784,6 +906,8 @@ mod tests {
             grammar_notes: vec![
                 "Often takes an indirect pronoun: il m'a posé un lapin.".to_owned(),
             ],
+            corrected_sentence: None,
+            corrections: vec![],
             examples: vec![ExampleSentence {
                 source: "Elle m'a posé un lapin !".to_owned(),
                 translation: "She stood me up!".to_owned(),
@@ -979,5 +1103,106 @@ mod tests {
         assert_eq!(updated.context_sentence, None);
         assert_eq!(updated.literal_translation, None);
         assert_eq!(updated.notes, None);
+    }
+
+    #[test]
+    fn followup_chats_save_update_delete_and_stay_isolated_from_lookup_history() {
+        use clair_core::ChatRole;
+
+        let storage = SqliteStorage::open_in_memory().expect("in-memory DB");
+        let fr = LanguageCode::french();
+        let en = LanguageCode::english();
+        let norm = normalize_phrase("Poser un lapin");
+        let t0 = DateTime::parse_from_rfc3339("2026-12-25T10:00:00Z")
+            .expect("t0")
+            .with_timezone(&Utc);
+        let t1 = t0 + Duration::minutes(5);
+        let exp = sample_explanation();
+
+        storage
+            .put_cached_explanation(&NewLookupRecord {
+                phrase: "Poser un lapin",
+                normalized_phrase: &norm,
+                source_lang: &fr,
+                target_lang: &en,
+                context: None,
+                explanation: &exp,
+                now: t0,
+            })
+            .expect("seed history");
+
+        let chat = SavedFollowUpChat {
+            id: "chat-1".to_owned(),
+            source_lang: fr.clone(),
+            target_lang: en.clone(),
+            phrase: "Poser un lapin".to_owned(),
+            normalized_phrase: norm.clone(),
+            context: None,
+            explanation: exp.clone(),
+            messages: vec![
+                FollowUpMessage {
+                    role: ChatRole::User,
+                    content: "Why 'posé' instead of 'mis'?".to_owned(),
+                },
+                FollowUpMessage {
+                    role: ChatRole::Assistant,
+                    content: "`Poser` emphasizes placing something down and leaving it there."
+                        .to_owned(),
+                },
+            ],
+            created_at: t0,
+            updated_at: t0,
+        };
+
+        let saved = storage.save_followup_chat(&chat).expect("save chat");
+        assert_eq!(saved.created_at, t0);
+        assert_eq!(storage.list_history(10).expect("history").len(), 1);
+        assert_eq!(storage.list_followup_chats(10).expect("chats").len(), 1);
+
+        // Updating the same chat id preserves `created_at` and updates messages + `updated_at`.
+        let mut updated_chat = chat.clone();
+        updated_chat.messages.push(FollowUpMessage {
+            role: ChatRole::User,
+            content: "Is it rude?".to_owned(),
+        });
+        updated_chat.messages.push(FollowUpMessage {
+            role: ChatRole::Assistant,
+            content: "Yes, standing someone up is definitely inconsiderate.".to_owned(),
+        });
+        updated_chat.created_at = t1;
+        updated_chat.updated_at = t1;
+
+        let re_saved = storage
+            .save_followup_chat(&updated_chat)
+            .expect("update chat");
+        assert_eq!(re_saved.created_at, t0);
+        assert_eq!(re_saved.updated_at, t1);
+        assert_eq!(re_saved.messages.len(), 4);
+
+        // Clearing lookup history must NOT touch saved follow-up chats.
+        storage.clear_history().expect("clear history");
+        assert_eq!(storage.list_history(10).expect("empty history").len(), 0);
+        assert_eq!(
+            storage.list_followup_chats(10).expect("chats intact").len(),
+            1
+        );
+
+        // Delete missing chat returns NotFound; deleting existing removes it.
+        assert!(matches!(
+            storage.delete_followup_chat("missing"),
+            Err(CoreError::NotFound(_))
+        ));
+        storage
+            .delete_followup_chat("chat-1")
+            .expect("delete chat-1");
+        assert_eq!(
+            storage.list_followup_chats(10).expect("empty chats").len(),
+            0
+        );
+
+        // clear_followup_chats works cleanly.
+        storage.save_followup_chat(&chat).expect("re-insert");
+        storage.clear_followup_chats().expect("clear chats");
+        assert_eq!(storage.list_followup_chats(10).expect("cleared").len(), 0);
     }
 }
