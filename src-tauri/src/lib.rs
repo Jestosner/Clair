@@ -68,9 +68,10 @@ fn init_app_state() -> Option<(AppState, clair_core::AppSettings)> {
     Some((app_state, initial_settings))
 }
 
-/// Boots Clair's logging, SQLite database, audio cache, tray icon, global shortcut, and windows.
+/// Boots Clair's logging, panic hook, SQLite database, audio cache, tray icon, global shortcut, and windows.
 pub fn run() {
     init_logging();
+    install_panic_hook();
 
     let Some((app_state, initial_settings)) = init_app_state() else {
         return;
@@ -163,15 +164,17 @@ fn build_tauri_builder(
             commands::clear_lookup_history,
             commands::get_settings,
             commands::update_settings,
-            commands::get_api_key_status,
-            commands::set_api_key,
-            commands::delete_api_key,
+            commands::get_gemini_api_key_status,
+            commands::set_gemini_api_key,
+            commands::delete_gemini_api_key,
             commands::get_groq_api_key_status,
             commands::set_groq_api_key,
             commands::delete_groq_api_key,
             commands::list_groq_models,
             commands::export_cards_json,
+            commands::import_cards_json,
             commands::export_cards_anki_csv,
+            commands::reset_local_data,
             commands::resolve_pronunciation,
             commands::get_audio_status,
             commands::clear_audio_cache,
@@ -238,11 +241,14 @@ fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
     }
 }
 
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+
 fn init_logging() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let log_dir = app_data_dir();
     let _ = std::fs::create_dir_all(&log_dir);
     let log_path = log_dir.join("clair.log");
+    rotate_log_if_oversized(&log_path, MAX_LOG_BYTES);
 
     if let Ok(file) = std::fs::OpenOptions::new()
         .create(true)
@@ -260,4 +266,34 @@ fn init_logging() {
             .with_ansi(false)
             .try_init();
     }
+}
+
+fn rotate_log_if_oversized(log_path: &std::path::Path, max_bytes: u64) {
+    let Ok(meta) = std::fs::metadata(log_path) else {
+        return;
+    };
+    if meta.len() < max_bytes {
+        return;
+    }
+    let backup = log_path.with_extension("log.1");
+    let _ = std::fs::remove_file(&backup);
+    let _ = std::fs::rename(log_path, &backup);
+}
+
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info.location().map_or_else(
+            || "unknown".to_owned(),
+            |loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()),
+        );
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("non-string panic payload");
+        error!(location = %location, panic = %payload, "fatal panic captured by Clair panic hook");
+        previous(info);
+    }));
 }

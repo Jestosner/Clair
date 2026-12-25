@@ -7,6 +7,7 @@ import { LANGUAGE_OPTIONS } from "../types/clair";
 import { RegisterBadge, SpeakButton } from "./RegisterBadge";
 
 export function DeckTab({ onCardsChanged }: { onCardsChanged: () => void }) {
+  const [loading, setLoading] = useState(true);
   const [cards, setCards] = useState<Flashcard[]>([]);
   const [search, setSearch] = useState("");
   const [langFilter, setLangFilter] = useState("");
@@ -21,6 +22,8 @@ export function DeckTab({ onCardsChanged }: { onCardsChanged: () => void }) {
       setError(null);
     } catch (err) {
       setError(parseCommandError(err).message);
+    } finally {
+      setLoading(false);
     }
   }, [langFilter, search]);
 
@@ -132,13 +135,25 @@ export function DeckTab({ onCardsChanged }: { onCardsChanged: () => void }) {
       </div>
 
       {error && (
-        <div className="rounded-[12px] border border-[var(--clair-border-rose)] bg-[var(--clair-bg-rose-soft)] px-[14px] py-[10px] text-[12px] text-[var(--clair-text-rose)]">
+        <div
+          role="alert"
+          className="rounded-[12px] border border-[var(--clair-border-rose)] bg-[var(--clair-bg-rose-soft)] px-[14px] py-[10px] text-[12px] text-[var(--clair-text-rose)]"
+        >
           {error}
         </div>
       )}
 
       {/* Deck List Card */}
-      {cards.length === 0 ? (
+      {loading ? (
+        <div
+          aria-busy="true"
+          className="flex animate-pulse flex-col gap-[12px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] p-[20px] shadow-[var(--clair-shadow-card)]"
+        >
+          <div className="h-[44px] rounded-[10px] bg-[var(--clair-bg-subtle)]" />
+          <div className="h-[44px] rounded-[10px] bg-[var(--clair-bg-subtle)]" />
+          <div className="h-[44px] rounded-[10px] bg-[var(--clair-bg-subtle)]" />
+        </div>
+      ) : cards.length === 0 ? (
         <div className="rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[24px] py-[56px] text-center shadow-[var(--clair-shadow-card)]">
           <p className="text-[13px] leading-[20px] text-[var(--clair-text-secondary)]">
             {search || langFilter
@@ -151,8 +166,16 @@ export function DeckTab({ onCardsChanged }: { onCardsChanged: () => void }) {
           {cards.map((card) => (
             <div
               key={card.id}
+              role="button"
+              tabIndex={0}
               onClick={() => setEditing(card)}
-              className="flex cursor-pointer items-center justify-between gap-[16px] px-[20px] py-[16px] transition-colors hover:bg-[var(--clair-bg-canvas)]/55"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setEditing(card);
+                }
+              }}
+              className="flex cursor-pointer items-center justify-between gap-[16px] px-[20px] py-[16px] transition-colors hover:bg-[var(--clair-bg-canvas)]/55 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--clair-border-brand-focus)]"
             >
               <div className="flex min-w-0 flex-1 flex-col gap-[4px]">
                 <div className="flex flex-wrap items-center gap-[8px]">
@@ -208,12 +231,18 @@ export function DeckTab({ onCardsChanged }: { onCardsChanged: () => void }) {
           onClick={() => setEditing(null)}
         >
           <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-card-title"
             onSubmit={handleSaveEdit}
             onClick={(e) => e.stopPropagation()}
             className="flex w-[440px] max-w-full flex-col gap-[16px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] p-[24px] shadow-[var(--clair-shadow-modal)]"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-[15px] font-semibold leading-[21px] tracking-[-0.15px] text-[var(--clair-text-primary)]">
+              <h2
+                id="edit-card-title"
+                className="text-[15px] font-semibold leading-[21px] tracking-[-0.15px] text-[var(--clair-text-primary)]"
+              >
                 Edit card
               </h2>
               <button

@@ -1,5 +1,5 @@
 [package]
-name = "clair-ai-gemini"
+name = "clair-ai"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

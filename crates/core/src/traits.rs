@@ -5,23 +5,22 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AppSettings, CardId, CoreError, Explanation, Flashcard, FollowUpMessage, LanguageCode,
-    LookupHistoryEntry, ReviewRecord, SavedFollowUpChat, SrsState, StudyStats, UpdateFlashcard,
+    AppSettings, CardId, CoreError, Explanation, Flashcard, FollowUpMessage, ImportSummary,
+    LanguageCode, LookupHistoryEntry, ReviewRecord, SavedFollowUpChat, SrsState, StudyStats,
+    UpdateFlashcard,
 };
 
 /// Object-safe boxed future alias so async traits work with `Arc<dyn AiProvider>`
 /// without requiring any proc-macro crate.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Request payload sent to any `AiProvider` (initial lookup or contextual follow-up).
+/// Request payload sent to any `AiProvider` for a highlighted phrase lookup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExplainRequest {
     pub phrase: String,
     pub source_lang: LanguageCode,
     pub target_lang: LanguageCode,
     pub context: Option<String>,
-    pub follow_up_question: Option<String>,
-    pub previous_explanation: Option<Explanation>,
 }
 
 /// Request payload for a conversational follow-up turn attached to an existing lookup.
@@ -36,7 +35,7 @@ pub struct FollowUpRequest {
     pub question: String,
 }
 
-/// Swappable AI provider interface (implemented by `clair-ai-gemini`, future Ollama/OpenAI).
+/// Swappable AI provider interface (implemented by `clair-ai`, future Ollama/OpenAI).
 pub trait AiProvider: Send + Sync {
     fn explain<'a>(
         &'a self,
@@ -130,6 +129,19 @@ pub trait Storage: Send + Sync {
     fn load_settings(&self) -> Result<AppSettings, CoreError>;
 
     fn save_settings(&self, settings: &AppSettings) -> Result<(), CoreError>;
+
+    /// Atomically imports flashcards from a backup bundle, preserving full FSRS state.
+    /// When `overwrite_existing` is `false`, duplicates matching `(source_lang, normalized_phrase)`
+    /// are skipped; when `true`, existing cards are replaced with the backup entry.
+    fn import_cards(
+        &self,
+        cards: &[Flashcard],
+        overwrite_existing: bool,
+    ) -> Result<ImportSummary, CoreError>;
+
+    /// Atomically deletes all user flashcards, review logs, lookup cache, lookup history,
+    /// and saved follow-up chats (leaving settings untouched unless reset separately).
+    fn reset_all_data(&self) -> Result<(), CoreError>;
 }
 
 /// Highlighted text plus the screen coordinates where the user triggered Clair.

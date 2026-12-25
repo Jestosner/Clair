@@ -4,7 +4,7 @@ import { CheckCircle2, Search } from "lucide-react";
 import { clairApi } from "../lib/api";
 import type { Flashcard, RatingPreview, ReviewRating, StudyStats } from "../types/clair";
 import { RegisterBadge, SpeakButton } from "./RegisterBadge";
-import { RealClipsButton } from "./YouGlishPanel";
+import { RealClipsButton } from "./RealClipsButton";
 
 export function ReviewTab({
   hotkey,
@@ -13,6 +13,7 @@ export function ReviewTab({
   hotkey: string;
   onDueChanged: () => void;
 }) {
+  const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<StudyStats | null>(null);
   const [dueCards, setDueCards] = useState<Flashcard[]>([]);
   const [sessionInitialDue, setSessionInitialDue] = useState<number>(0);
@@ -26,18 +27,22 @@ export function ReviewTab({
   const [practiceIndex, setPracticeIndex] = useState(0);
 
   const loadQueue = useCallback(async (resetSession = false) => {
-    const [nextStats, cards] = await Promise.all([
-      clairApi.getStudyStats(),
-      clairApi.listDueFlashcards(undefined, 50),
-    ]);
-    setStats(nextStats);
-    setDueCards(cards);
-    if (resetSession) {
-      setSessionInitialDue(nextStats.due_now);
-      setSessionReviewed(0);
+    try {
+      const [nextStats, cards] = await Promise.all([
+        clairApi.getStudyStats(),
+        clairApi.listDueFlashcards(undefined, 50),
+      ]);
+      setStats(nextStats);
+      setDueCards(cards);
+      if (resetSession) {
+        setSessionInitialDue(nextStats.due_now);
+        setSessionReviewed(0);
+      }
+      setRevealed(false);
+      setPreview(null);
+    } finally {
+      setLoading(false);
     }
-    setRevealed(false);
-    setPreview(null);
   }, []);
 
   useEffect(() => {
@@ -153,8 +158,17 @@ export function ReviewTab({
         </span>
       </div>
 
-      {/* Center Review Card (Front / Revealed / Caught Up) */}
-      {currentCard ? (
+      {/* Center Review Card (Loading / Front / Revealed / Caught Up) */}
+      {loading ? (
+        <div
+          aria-busy="true"
+          className="flex w-full animate-pulse flex-col items-center gap-[18px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[40px] py-[84px] shadow-[var(--clair-shadow-card)]"
+        >
+          <div className="h-[28px] w-[220px] rounded-[8px] bg-[var(--clair-bg-subtle)]" />
+          <div className="h-[14px] w-[300px] rounded-[8px] bg-[var(--clair-bg-subtle)]" />
+          <div className="mt-[8px] h-[34px] w-[124px] rounded-[10px] bg-[var(--clair-bg-brand-soft)]" />
+        </div>
+      ) : currentCard ? (
         <div className="w-full overflow-hidden rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] shadow-[var(--clair-shadow-card)]">
           {/* Card Top Bar */}
           <div className="flex items-center justify-between px-[24px] py-[14px]">
@@ -289,7 +303,7 @@ export function ReviewTab({
                   onClick={() => setRevealed(true)}
                   className="inline-flex items-center justify-center rounded-[12px] bg-[var(--clair-bg-brand-solid)] px-[16px] py-[8px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)]"
                 >
-                  Show Answer
+                  Show answer
                 </button>
                 <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
                   Click or press Space to flip
@@ -359,7 +373,7 @@ function RatingButton({
       disabled={disabled}
       onClick={onClick}
       style={{ backgroundColor: `var(${bgVar})` }}
-      className="flex flex-col items-center justify-center gap-[2px] rounded-[12px] px-[12px] py-[10px] text-[var(--clair-text-primary)] transition hover:brightness-95 active:scale-[0.98] disabled:opacity-50 dark:hover:brightness-110"
+      className="flex flex-col items-center justify-center gap-[2px] rounded-[12px] px-[12px] py-[10px] text-[var(--clair-text-primary)] transition-[filter,transform] hover:brightness-95 active:scale-[0.98] disabled:opacity-50 dark:hover:brightness-110"
     >
       <span className="flex items-center gap-[4px]">
         <span className="text-[12px] font-semibold leading-[16px]">{label}</span>

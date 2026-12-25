@@ -1,4 +1,4 @@
-# Clair (v1.1.1)
+# Clair (v1.1.2)
 
 **Clair** is a local-first Windows desktop background language-context assistant and Anki-style spaced-repetition studio built in **Rust + Tauri v2 + React/TypeScript**.
 
@@ -8,7 +8,7 @@ Started with **French → English**, designed from day one with `(source_lang, t
 
 ---
 
-## Key Features (1.1.1)
+## Key Features (1.1.2)
 
 - **Instant Background Lookup (`Ctrl+Alt+T`):** Runs silently in the Windows system tray as a lightweight single-instance service (~15–25 MB idle RAM with zero background WebView2 processes when windows are closed), with automatic language detection across Latin, Arabic, Japanese, Korean, Chinese, Cyrillic, and more.
 - **100% Local On-Device Screen OCR:** Drag over unselectable text in images, PDFs, videos, or games to recognize text locally on CPU (PaddleOCR PP-OCRv5 mobile ONNX models via dynamically downloaded ONNX Runtime — zero screenshots uploaded to AI APIs, zero installer bloat). Install only the script packs you need (`Latin & European`, `Arabic`, `Chinese & Japanese`, `Cyrillic`, `Korean`) in **Extras**.
@@ -32,17 +32,17 @@ All domain rules sit in pure Rust at the center, while OS APIs, SQLite, HTTP, au
 
 ```text
 french_app/
-├── Cargo.toml                   # Virtual Cargo workspace (v1.1.1) + strict pedantic lints + release profile
+├── Cargo.toml                   # Virtual Cargo workspace (v1.1.2) + strict pedantic lints + release profile
 ├── crates/
-│   ├── audio/                   # Zero-token human audio: permanent disk cache, Wikimedia/Lingua Libre, & Piper ONNX
+│   ├── audio/                   # Zero-token human audio: bounded disk cache, Wikimedia/Lingua Libre, & Piper ONNX
 │   ├── core/                    # Pure domain models, UTF-8 guardrails, FSRS scheduler, & core traits
 │   ├── ocr/                     # 100% local multi-script PP-OCRv5 ONNX engine + dynamic runtime & language pack manager
-│   ├── storage-sqlite/          # Bundled SQLite (WAL + user_version migrations), cache, history, JSON/CSV export
-│   ├── ai-gemini/               # Async Google Gemini + Groq REST clients + automatic failover chain
+│   ├── storage-sqlite/          # Bundled SQLite (WAL + user_version migrations), cache, history, JSON backup/restore & CSV export
+│   ├── ai/                      # Async Google Gemini + Groq REST clients, prompt fencing, cooldowns & failover chain
 │   └── platform-win/            # Isolated Win32 SendInput/clipboard/monitor capture & Windows Credential Manager
 ├── src-tauri/                   # Thin Tauri v2 desktop shell (tray, hotkey, lazy windows, signed updater, IPC)
 ├── ui/                          # Thin Vite + React 19 + TypeScript + Tailwind CSS v4 frontend
-├── scripts/                     # Helper PowerShell scripts (Piper neural voice installer, background service launcher)
+├── scripts/                     # Helper PowerShell script (background service launcher)
 └── .github/workflows/           # Automated Windows CI & tagged NSIS/MSI release pipelines
 ```
 
@@ -65,7 +65,7 @@ npm --prefix ui install
 ```
 
 ### 2. Optional: Download Screen OCR Languages & Offline Voices (In-App — No Scripts Needed)
-Open **Extras** inside Clair to install individual **Screen OCR Languages** (`Latin & European`, `Arabic`, `Chinese & Japanese`, `Cyrillic`, `Korean`) and **Offline Neural Voices** (French, Arabic, English, Spanish, German, or Italian) on demand with live progress bars. (An optional CLI helper `.\scripts\install-voice.ps1 -Lang fr` is also included for automated voice setups.)
+Open **Extras** inside Clair to install individual **Screen OCR Languages** (`Latin & European`, `Arabic`, `Chinese & Japanese`, `Cyrillic`, `Korean`) and **Offline Neural Voices** (French, Arabic, English, Spanish, German, or Italian) on demand with live progress bars.
 
 ### 3. Run Clair in Development Mode
 ```powershell
@@ -93,10 +93,11 @@ Installers are written to `target/release/bundle/nsis/` and `target/release/bund
 
 ---
 
-## Storage & Privacy
+## Storage, Privacy & Rollback
 
-- **Database:** `%APPDATA%\Clair\clair.db` (local SQLite; export anytime as JSON backup or Anki CSV in Settings)
-- **Audio Cache, Voices & Local OCR Models:** `%APPDATA%\Clair\audio\`, `%APPDATA%\Clair\voices\`, and `%APPDATA%\Clair\ocr\`
-- **Logs:** `%APPDATA%\Clair\clair.log`
+- **Database:** `%APPDATA%\Clair\clair.db` (local SQLite; export anytime as JSON backup or Anki CSV, restore from JSON, or wipe all local data from **Settings -> Data & Backups**)
+- **Audio Cache, Voices & Local OCR Models:** `%APPDATA%\Clair\audio\` (150 MB oldest-first cap), `%APPDATA%\Clair\voices\`, and `%APPDATA%\Clair\ocr\`
+- **Logs:** `%APPDATA%\Clair\clair.log` (rotated to `clair.log.1` at 5 MB; captures fatal panics)
 - **API Keys:** Stored exclusively in **Windows Credential Manager** under `dev.clair.desktop`
-- **Guardrail:** Selections over `1,500` Unicode characters (configurable) are blocked before hitting any AI API
+- **Guardrails:** Selections over `1,500` Unicode characters (configurable) are blocked before hitting any AI API; highlighted text and context are XML-fenced as untrusted data; output tokens and follow-up chat history are bounded.
+- **Rollback:** Installers are published on [GitHub Releases](https://github.com/Jestosner/Clair/releases). To roll back, download and run the previous release's NSIS `.exe` installer, or disable automatic updates in **Settings**. Export a JSON backup first if downgrading across schema migrations.

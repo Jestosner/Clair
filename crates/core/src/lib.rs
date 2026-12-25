@@ -12,8 +12,8 @@ pub use error::CoreError;
 pub use flashcard::{
     AppSettings, CardId, CardState, DEFAULT_GEMINI_FALLBACK_MODELS, DEFAULT_GEMINI_MODEL,
     DEFAULT_GROQ_FALLBACK_MODELS, DEFAULT_GROQ_MODEL, DEFAULT_HOTKEY, ExportBundle, Flashcard,
-    LookupHistoryEntry, NewFlashcard, PrimaryAiProvider, RatingPreview, ReviewRating, ReviewRecord,
-    SrsState, StudyStats, UpdateFlashcard, normalize_groq_model,
+    ImportSummary, LookupHistoryEntry, NewFlashcard, PrimaryAiProvider, RatingPreview,
+    ReviewRating, ReviewRecord, SrsState, StudyStats, UpdateFlashcard, normalize_groq_model,
 };
 pub use models::{
     ChatRole, DEFAULT_MAX_SELECTION_CHARS, ExampleSentence, Explanation, FollowUpMessage,

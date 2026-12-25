@@ -89,7 +89,14 @@ impl AudioService {
             return Ok(None);
         }
 
-        if let Some(hit) = self.cache.get(source_lang, &normalized)? {
+        let cache_get = self.cache.clone();
+        let lang_get = source_lang.clone();
+        let norm_get = normalized.clone();
+        let cached_hit = tokio::task::spawn_blocking(move || cache_get.get(&lang_get, &norm_get))
+            .await
+            .map_err(|err| CoreError::Storage(format!("audio cache read task failed: {err}")))??;
+
+        if let Some(hit) = cached_hit {
             return Ok(Some(AudioClip {
                 audio_base64: BASE64.encode(&hit.bytes),
                 mime_type: hit.meta.mime_type,
@@ -130,8 +137,19 @@ impl AudioService {
             source: clip.source,
             attribution: clip.attribution.clone(),
         };
-        if let Err(err) = self.cache.put(source_lang, &normalized, &clip.bytes, &meta) {
-            warn!(error = %err, "failed to persist audio clip to local cache");
+        let cache_put = self.cache.clone();
+        let lang_put = source_lang.clone();
+        let norm_put = normalized;
+        let bytes_put = clip.bytes.clone();
+        let meta_put = meta;
+        match tokio::task::spawn_blocking(move || {
+            cache_put.put(&lang_put, &norm_put, &bytes_put, &meta_put)
+        })
+        .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => warn!(error = %err, "failed to persist audio clip to local cache"),
+            Err(err) => warn!(error = %err, "audio cache write task failed"),
         }
 
         Ok(Some(AudioClip {

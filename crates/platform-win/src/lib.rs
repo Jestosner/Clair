@@ -13,7 +13,7 @@ use clair_core::{CapturedSelection, CoreError, SelectionCapturer, validate_selec
 
 pub use screen::{
     CapturedMonitor, CroppedRegion, capture_active_monitor, crop_monitor_region,
-    crop_monitor_region_to_png, encode_rgba_to_png,
+    crop_monitor_region_to_png, encode_rgba_to_jpeg, encode_rgba_to_png,
 };
 pub use secrets::{
     CREDENTIAL_SERVICE, GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET, WindowsSecretStore,

@@ -8,10 +8,15 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::{classify_http_error, parse_explanation_json, prompt, strip_think_block};
+use crate::{
+    build_http_client, classify_http_error, parse_explanation_json, prompt, strip_think_block,
+};
 
 /// Official Groq OpenAI-compatible REST API host.
 pub const DEFAULT_GROQ_BASE_URL: &str = "https://api.groq.com/openai";
+
+const EXPLAIN_MAX_TOKENS: u32 = 1_024;
+const FOLLOW_UP_MAX_TOKENS: u32 = 768;
 
 /// Runtime configuration for [`GroqProvider`].
 #[derive(Debug, Clone)]
@@ -44,6 +49,12 @@ impl GroqConfig {
         self.base_url = base_url.into();
         self
     }
+
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
 }
 
 /// Async Groq Chat Completions client implementing [`AiProvider`].
@@ -59,14 +70,14 @@ pub struct GroqProvider {
 
 impl GroqProvider {
     pub fn new(config: GroqConfig) -> Result<Self, CoreError> {
-        let client = Client::builder()
-            .timeout(config.timeout)
-            .build()
-            .map_err(|err| {
-                CoreError::AiProvider(format!("failed to build Groq HTTP client: {err}"))
-            })?;
+        let client = build_http_client(config.timeout)?;
+        Ok(Self::with_client(config, client))
+    }
 
-        Ok(Self { client, config })
+    /// Reuses an existing pooled [`Client`] so TLS sessions and HTTP/2 connections stay warm.
+    #[must_use]
+    pub fn with_client(config: GroqConfig, client: Client) -> Self {
+        Self { client, config }
     }
 
     async fn explain_inner(&self, request: &ExplainRequest) -> Result<Explanation, CoreError> {
@@ -111,22 +122,25 @@ impl GroqProvider {
             self.config.base_url.trim_end_matches('/')
         );
 
-        let mut messages = Vec::with_capacity(request.history.len() + 2);
+        let trimmed_history = prompt::trim_follow_up_history(
+            &request.history,
+            prompt::MAX_FOLLOW_UP_TURNS,
+            prompt::MAX_FOLLOW_UP_HISTORY_CHARS,
+        );
+
+        let mut messages = Vec::with_capacity(trimmed_history.len() + 2);
         messages.push(ChatMessage {
             role: "system",
             content: prompt::build_follow_up_system_instruction(request),
         });
-        for turn in &request.history {
-            let trimmed = turn.content.trim();
-            if !trimmed.is_empty() {
-                messages.push(ChatMessage {
-                    role: match turn.role {
-                        ChatRole::User => "user",
-                        ChatRole::Assistant => "assistant",
-                    },
-                    content: trimmed.to_owned(),
-                });
-            }
+        for turn in trimmed_history {
+            messages.push(ChatMessage {
+                role: match turn.role {
+                    ChatRole::User => "user",
+                    ChatRole::Assistant => "assistant",
+                },
+                content: turn.content,
+            });
         }
         messages.push(ChatMessage {
             role: "user",
@@ -136,6 +150,7 @@ impl GroqProvider {
         let body = ChatCompletionRequest {
             model: &model,
             temperature: 0.3,
+            max_tokens: FOLLOW_UP_MAX_TOKENS,
             reasoning_effort: reasoning_effort_for_model(&model),
             response_format: None,
             messages: &messages,
@@ -152,6 +167,7 @@ impl GroqProvider {
                 let fallback_body = ChatCompletionRequest {
                     model: &model,
                     temperature: 0.3,
+                    max_tokens: FOLLOW_UP_MAX_TOKENS,
                     reasoning_effort: None,
                     response_format: None,
                     messages: &messages,
@@ -183,6 +199,7 @@ impl GroqProvider {
         let primary_body = ChatCompletionRequest {
             model,
             temperature: 0.2,
+            max_tokens: EXPLAIN_MAX_TOKENS,
             reasoning_effort: reasoning_effort_for_model(model),
             response_format: Some(ResponseFormat {
                 kind: "json_object",
@@ -193,8 +210,6 @@ impl GroqProvider {
         match self.send_chat(endpoint, api_key, &primary_body).await {
             Ok(raw_text) => parse_explanation_json(&raw_text),
             Err(SendChatError::BadRequest(first_err)) => {
-                // Retry once without `response_format` / `reasoning_effort` in case a model
-                // rejects JSON-mode constraints or returned `json_validate_failed`.
                 warn!(
                     model = %model,
                     error = %first_err,
@@ -203,6 +218,7 @@ impl GroqProvider {
                 let fallback_body = ChatCompletionRequest {
                     model,
                     temperature: 0.2,
+                    max_tokens: EXPLAIN_MAX_TOKENS,
                     reasoning_effort: None,
                     response_format: None,
                     messages,
@@ -295,9 +311,18 @@ impl AiProvider for GroqProvider {
     }
 }
 
-/// Fetches live active chat-capable models from Groq (`GET /v1/models`), filtering out audio,
-/// TTS, moderation, and inactive models, with preferred models ordered first.
+/// Fetches live active chat-capable models from Groq (`GET /v1/models`), creating a one-off client.
 pub async fn list_groq_chat_models(
+    api_key: &str,
+    base_url: &str,
+) -> Result<Vec<String>, CoreError> {
+    let client = build_http_client(Duration::from_secs(10))?;
+    list_groq_chat_models_with_client(&client, api_key, base_url).await
+}
+
+/// Fetches live active chat-capable models from Groq (`GET /v1/models`) using a shared pooled client.
+pub async fn list_groq_chat_models_with_client(
+    client: &Client,
     api_key: &str,
     base_url: &str,
 ) -> Result<Vec<String>, CoreError> {
@@ -306,15 +331,11 @@ pub async fn list_groq_chat_models(
         return Err(CoreError::AiAuthMissing);
     }
 
-    let client = Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|err| CoreError::AiProvider(format!("failed to build Groq HTTP client: {err}")))?;
-
     let endpoint = format!("{}/v1/models", base_url.trim_end_matches('/'));
     let response = client
         .get(&endpoint)
         .bearer_auth(key)
+        .timeout(Duration::from_secs(10))
         .send()
         .await
         .map_err(|err| {
@@ -348,10 +369,6 @@ pub async fn list_groq_chat_models(
 }
 
 /// Picks the optimal low-latency `reasoning_effort` for Groq reasoning model families.
-///
-/// - `qwen/qwen3.8-27b` (and other `qwen/qwen3*` models) support `"none"` for fast direct JSON.
-/// - `openai/gpt-oss-*` models require `"low" | "medium" | "high"` (not `"none"`).
-/// - Standard non-reasoning chat models omit the field completely.
 #[must_use]
 pub fn reasoning_effort_for_model(model: &str) -> Option<&'static str> {
     let lower = model.trim().to_ascii_lowercase();
@@ -408,6 +425,7 @@ impl SendChatError {
 struct ChatCompletionRequest<'a> {
     model: &'a str,
     temperature: f32,
+    max_tokens: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]

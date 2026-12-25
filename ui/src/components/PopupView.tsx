@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookmarkCheck,
   BookmarkPlus,
+  BookOpen,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -12,7 +13,6 @@ import {
   PinOff,
   ScanText,
   Send,
-  Sparkles,
   X,
 } from "lucide-react";
 
@@ -417,6 +417,7 @@ export function PopupView() {
           </button>
           <button
             type="button"
+            aria-pressed={pinned}
             onClick={() => void togglePin()}
             title={pinned ? "Unpin popup" : "Pin popup on top"}
             aria-label={pinned ? "Unpin popup" : "Pin popup"}
@@ -523,7 +524,10 @@ export function PopupView() {
 
         {/* ERROR STATE */}
         {snapshot.status === "error" && (
-          <div className="flex flex-col gap-[14px] rounded-[12px] border border-[var(--clair-border-rose)] bg-[var(--clair-bg-rose-soft)] p-[16px]">
+          <div
+            role="alert"
+            className="flex flex-col gap-[14px] rounded-[12px] border border-[var(--clair-border-rose)] bg-[var(--clair-bg-rose-soft)] p-[16px]"
+          >
             <div className="flex items-start gap-[10px] text-[var(--clair-text-rose)]">
               <AlertCircle className="mt-[2px] size-[16px] shrink-0" />
               <div className="flex flex-col gap-[4px] text-[12px] leading-[18px]">
@@ -626,7 +630,7 @@ export function PopupView() {
           <form onSubmit={handleSaveCard} className="flex flex-col gap-[14px]">
             <div className="flex items-center justify-between">
               <h2 className="text-[15px] font-semibold leading-[21px] tracking-[-0.15px] text-[var(--clair-text-primary)]">
-                Save to Deck
+                Save to deck
               </h2>
               <button
                 type="button"
@@ -680,7 +684,11 @@ export function PopupView() {
             </label>
 
             {saveError && (
-              <p className="text-[12px] font-medium text-[var(--clair-text-rose)]">
+              <p
+                role="alert"
+                aria-live="polite"
+                className="text-[12px] font-medium text-[var(--clair-text-rose)]"
+              >
                 {saveError.code === "duplicate_card"
                   ? "This phrase is already in your deck."
                   : saveError.message}
@@ -693,7 +701,7 @@ export function PopupView() {
               className="mt-[2px] inline-flex w-full items-center justify-center gap-[6px] rounded-[8px] bg-[var(--clair-bg-brand-solid)] px-[12px] py-[8px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-on-brand)] transition-colors hover:bg-[var(--clair-bg-brand-hover)] disabled:opacity-50"
             >
               <BookmarkPlus className="size-[13px]" />
-              {saveStatus === "saving" ? "Saving…" : "Save to Deck"}
+              {saveStatus === "saving" ? "Saving…" : "Save to deck"}
             </button>
           </form>
         )}
@@ -712,6 +720,7 @@ export function PopupView() {
             {hasExpandableDetails && (
               <button
                 type="button"
+                aria-expanded={expanded}
                 onClick={() => void toggleExpand()}
                 className={`flex w-full items-center justify-between rounded-[8px] px-[12px] py-[8px] transition-colors ${
                   expanded
@@ -720,9 +729,7 @@ export function PopupView() {
                 }`}
               >
                 <span className="flex items-center gap-[6px]">
-                  {!expanded && (
-                    <Sparkles className="size-[13px] text-[var(--clair-bg-saffron-solid)]" />
-                  )}
+                  {!expanded && <BookOpen className="size-[13px] text-[var(--clair-text-brand)]" />}
                   <span className="text-[11px] font-semibold leading-[14px] tracking-[0.2px]">
                     {expanded ? "Show less" : "Expand grammar & nuances"}
                   </span>
@@ -756,7 +763,7 @@ export function PopupView() {
                       <button
                         type="button"
                         onClick={() => void clairApi.openCompanionTab("history")}
-                        className="inline-flex items-center gap-[4px] rounded-[6px] bg-[var(--clair-bg-emerald-soft)] px-[8px] py-[3px] text-[10.5px] font-semibold text-[var(--clair-text-emerald)] transition hover:brightness-95 dark:hover:brightness-110"
+                        className="inline-flex items-center gap-[4px] rounded-[6px] bg-[var(--clair-bg-emerald-soft)] px-[8px] py-[3px] text-[10.5px] font-semibold text-[var(--clair-text-emerald)] transition-[filter] hover:brightness-95 dark:hover:brightness-110"
                       >
                         <BookmarkCheck className="size-[11px]" />
                         Saved in History
@@ -860,7 +867,7 @@ export function PopupView() {
             <button
               type="button"
               onClick={() => void clairApi.openCompanionTab("deck")}
-              className="inline-flex items-center gap-[6px] rounded-[8px] bg-[var(--clair-bg-emerald-soft)] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-emerald)] transition hover:brightness-95 dark:hover:brightness-110"
+              className="inline-flex items-center gap-[6px] rounded-[8px] bg-[var(--clair-bg-emerald-soft)] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-emerald)] transition-[filter] hover:brightness-95 dark:hover:brightness-110"
             >
               <BookmarkCheck className="size-[13px]" />
               Saved

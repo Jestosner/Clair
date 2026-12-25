@@ -5,13 +5,13 @@ members = [
     "crates/core",
     "crates/ocr",
     "crates/storage-sqlite",
-    "crates/ai-gemini",
+    "crates/ai",
     "crates/platform-win",
     "src-tauri",
 ]
 
 [workspace.package]
-version = "1.1.1"
+version = "1.1.2"
 edition = "2024"
 license = "MIT"
 rust-version = "1.92"
@@ -30,14 +30,14 @@ missing_panics_doc = "allow"
 arboard = { version = "3.7", default-features = false }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
-clair-ai-gemini = { path = "crates/ai-gemini" }
+clair-ai = { path = "crates/ai" }
 clair-audio = { path = "crates/audio" }
 clair-core = { path = "crates/core" }
 clair-ocr = { path = "crates/ocr" }
 clair-platform-win = { path = "crates/platform-win" }
 clair-storage-sqlite = { path = "crates/storage-sqlite" }
 dirs = "7"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 keyring = { version = "3.6", features = ["windows-native"] }
 png = "0.18"
 rapidocr-core = { version = "0.3.1", default-features = false, features = ["load-dynamic"] }
@@ -69,5 +69,6 @@ lto = "thin"
 codegen-units = 1
 opt-level = "s"
 strip = true
+panic = "abort"
 
 

@@ -1,25 +1,22 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use clair_ai_gemini::{
+use clair_ai::{
     FallbackAiProvider, GeminiConfig, GeminiProvider, GroqConfig, GroqProvider, ProviderEntry,
 };
 use clair_core::{
-    AppSettings, CoreError, ExplainRequest, Explanation, FollowUpRequest, LanguageCode,
-    NewLookupRecord, PrimaryAiProvider, normalize_phrase, resolve_detected_language,
-    validate_selection,
+    AppSettings, CoreError, ExplainRequest, FollowUpRequest, LanguageCode, NewLookupRecord,
+    PrimaryAiProvider, normalize_phrase, resolve_detected_language, validate_selection,
 };
 use clair_platform_win::{GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET};
 
 use crate::state::{AppState, LookupResult};
 
-/// Parameters for executing a phrase explanation lookup (initial, cached, refreshed, or follow-up).
+/// Parameters for executing a phrase explanation lookup (initial, cached, or refreshed).
 #[derive(Debug, Clone)]
 pub struct LookupOptions {
     pub raw_phrase: String,
     pub context: Option<String>,
-    pub follow_up_question: Option<String>,
-    pub previous_explanation: Option<Explanation>,
     pub force_refresh: bool,
 }
 
@@ -28,7 +25,7 @@ pub async fn perform_lookup(
     state: &AppState,
     options: LookupOptions,
 ) -> Result<LookupResult, CoreError> {
-    let settings = state.storage.load_settings()?;
+    let settings = state.get_settings()?;
     let phrase = validate_selection(&options.raw_phrase, settings.max_selection_chars)?;
     let normalized = normalize_phrase(&phrase);
 
@@ -36,11 +33,7 @@ pub async fn perform_lookup(
         .context
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty());
-    let has_follow_up = options
-        .follow_up_question
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty());
-    let allow_cache = !options.force_refresh && !has_extra_context && !has_follow_up;
+    let allow_cache = !options.force_refresh && !has_extra_context;
 
     let cache_source_lang = LanguageCode::auto();
 
@@ -79,8 +72,6 @@ pub async fn perform_lookup(
         source_lang: LanguageCode::auto(),
         target_lang: settings.target_lang.clone(),
         context: options.context.clone(),
-        follow_up_question: options.follow_up_question,
-        previous_explanation: options.previous_explanation,
     };
 
     let (mut explanation, provider_used) = chain.explain_with_source(&request).await?;
@@ -96,18 +87,15 @@ pub async fn perform_lookup(
 
     let now = Utc::now();
 
-    // Only overwrite the canonical phrase cache when this isn't a one-off follow-up question.
-    if !has_follow_up {
-        state.storage.put_cached_explanation(&NewLookupRecord {
-            phrase: &phrase,
-            normalized_phrase: &normalized,
-            source_lang: &cache_source_lang,
-            target_lang: &settings.target_lang,
-            context: options.context.as_deref(),
-            explanation: &explanation,
-            now,
-        })?;
-    }
+    state.storage.put_cached_explanation(&NewLookupRecord {
+        phrase: &phrase,
+        normalized_phrase: &normalized,
+        source_lang: &cache_source_lang,
+        target_lang: &settings.target_lang,
+        context: options.context.as_deref(),
+        explanation: &explanation,
+        now,
+    })?;
 
     Ok(LookupResult {
         phrase,
@@ -128,7 +116,7 @@ pub async fn perform_follow_up(
     state: &AppState,
     mut request: FollowUpRequest,
 ) -> Result<(String, String), CoreError> {
-    let settings = state.storage.load_settings()?;
+    let settings = state.get_settings()?;
     request.question = validate_selection(&request.question, settings.max_selection_chars)?;
     if request.target_lang.is_auto() {
         request.target_lang = settings.target_lang.clone();
@@ -139,7 +127,8 @@ pub async fn perform_follow_up(
 }
 
 /// Builds the ordered failover chain from whichever API keys (Gemini and/or Groq) are stored
-/// in Windows Credential Manager, respecting `settings.primary_provider`.
+/// in Windows Credential Manager, respecting `settings.primary_provider` and sharing a pooled
+/// HTTP client plus rate-limit cooldown tracker across all calls.
 fn build_provider_chain(
     state: &AppState,
     settings: &AppSettings,
@@ -170,9 +159,13 @@ fn build_provider_chain(
             }
         }
         for model in models {
-            let provider = GeminiProvider::new(GeminiConfig::new(key.clone()).with_model(&model))?;
+            let provider = GeminiProvider::with_client(
+                GeminiConfig::new(key.clone()).with_model(&model),
+                state.http_client.clone(),
+            );
             gemini_entries.push(ProviderEntry {
                 label: model,
+                family: "gemini",
                 provider: Arc::new(provider),
             });
         }
@@ -187,9 +180,13 @@ fn build_provider_chain(
             }
         }
         for model in groq_models {
-            let provider = GroqProvider::new(GroqConfig::new(key.clone()).with_model(&model))?;
+            let provider = GroqProvider::with_client(
+                GroqConfig::new(key.clone()).with_model(&model),
+                state.http_client.clone(),
+            );
             groq_entries.push(ProviderEntry {
                 label: format!("groq:{model}"),
+                family: "groq",
                 provider: Arc::new(provider),
             });
         }
@@ -211,7 +208,10 @@ fn build_provider_chain(
         return Err(CoreError::AiAuthMissing);
     }
 
-    Ok(FallbackAiProvider::new(ordered))
+    Ok(FallbackAiProvider::with_cooldowns(
+        ordered,
+        state.provider_cooldowns.clone(),
+    ))
 }
 
 /// Axis-aligned rectangle in physical desktop coordinates (pixels).
@@ -267,8 +267,8 @@ mod tests {
 
     use clair_audio::AudioService;
     use clair_core::{
-        CapturedSelection, Flashcard, FsrsScheduler, LanguageCode, NewFlashcard, Register,
-        SecretStore, SelectionCapturer, Storage,
+        CapturedSelection, Explanation, Flashcard, FsrsScheduler, LanguageCode, NewFlashcard,
+        Register, SecretStore, SelectionCapturer, Storage,
     };
     use clair_ocr::LocalOcrService;
     use clair_storage_sqlite::SqliteStorage;
@@ -405,8 +405,6 @@ mod tests {
             LookupOptions {
                 raw_phrase: "  AVOIR  le cafard ".to_owned(),
                 context: None,
-                follow_up_question: None,
-                previous_explanation: None,
                 force_refresh: false,
             },
         )
@@ -425,8 +423,6 @@ mod tests {
             LookupOptions {
                 raw_phrase: "Ça marche".to_owned(),
                 context: None,
-                follow_up_question: None,
-                previous_explanation: None,
                 force_refresh: false,
             },
         )
@@ -439,8 +435,6 @@ mod tests {
             LookupOptions {
                 raw_phrase: "é".repeat(1_501),
                 context: None,
-                follow_up_question: None,
-                previous_explanation: None,
                 force_refresh: false,
             },
         )

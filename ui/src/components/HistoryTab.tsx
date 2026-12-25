@@ -23,6 +23,7 @@ function formatShortDate(iso: string): string {
 }
 
 export function HistoryTab({ onCardSaved }: { onCardSaved: () => void }) {
+  const [loading, setLoading] = useState(true);
   const [section, setSection] = useState<HistorySection>("lookups");
   const [entries, setEntries] = useState<LookupHistoryEntry[]>([]);
   const [chats, setChats] = useState<SavedFollowUpChat[]>([]);
@@ -50,8 +51,9 @@ export function HistoryTab({ onCardSaved }: { onCardSaved: () => void }) {
   }, []);
 
   useEffect(() => {
-    void loadHistory();
-    void loadChats();
+    void Promise.all([loadHistory(), loadChats()]).finally(() => {
+      setLoading(false);
+    });
 
     const unlistenChatsPromise = clairApi
       .onChatsChanged(() => {
@@ -206,6 +208,7 @@ export function HistoryTab({ onCardSaved }: { onCardSaved: () => void }) {
 
       {notice && (
         <div
+          aria-live="polite"
           className={`rounded-[12px] border px-[14px] py-[10px] text-[12px] ${
             notice.kind === "ok"
               ? "border-[var(--clair-border-emerald)] bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
@@ -218,7 +221,16 @@ export function HistoryTab({ onCardSaved }: { onCardSaved: () => void }) {
 
       {/* Lookups Accordion */}
       {section === "lookups" &&
-        (entries.length === 0 ? (
+        (loading ? (
+          <div
+            aria-busy="true"
+            className="flex animate-pulse flex-col gap-[12px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] p-[20px] shadow-[var(--clair-shadow-card)]"
+          >
+            <div className="h-[36px] rounded-[10px] bg-[var(--clair-bg-subtle)]" />
+            <div className="h-[36px] rounded-[10px] bg-[var(--clair-bg-subtle)]" />
+            <div className="h-[36px] rounded-[10px] bg-[var(--clair-bg-subtle)]" />
+          </div>
+        ) : entries.length === 0 ? (
           <div className="rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[24px] py-[56px] text-center shadow-[var(--clair-shadow-card)]">
             <p className="text-[13px] leading-[20px] text-[var(--clair-text-secondary)]">
               No lookup history yet. Highlight any expression anywhere and press your hotkey.
@@ -233,6 +245,7 @@ export function HistoryTab({ onCardSaved }: { onCardSaved: () => void }) {
                 <div key={entry.id}>
                   <button
                     type="button"
+                    aria-expanded={isExpanded}
                     onClick={() => setExpandedId(isExpanded ? null : entry.id)}
                     className="flex w-full items-center justify-between gap-[12px] px-[20px] py-[14px] text-left transition-colors hover:bg-[var(--clair-bg-canvas)]/55"
                   >
@@ -291,7 +304,15 @@ export function HistoryTab({ onCardSaved }: { onCardSaved: () => void }) {
 
       {/* Saved Follow-up Chats Accordion */}
       {section === "chats" &&
-        (chats.length === 0 ? (
+        (loading ? (
+          <div
+            aria-busy="true"
+            className="flex animate-pulse flex-col gap-[12px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] p-[20px] shadow-[var(--clair-shadow-card)]"
+          >
+            <div className="h-[36px] rounded-[10px] bg-[var(--clair-bg-subtle)]" />
+            <div className="h-[36px] rounded-[10px] bg-[var(--clair-bg-subtle)]" />
+          </div>
+        ) : chats.length === 0 ? (
           <div className="rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[24px] py-[56px] text-center shadow-[var(--clair-shadow-card)]">
             <p className="text-[13px] leading-[20px] text-[var(--clair-text-secondary)]">
               No saved chats yet. Ask a follow-up in the popup and click{" "}
@@ -308,6 +329,7 @@ export function HistoryTab({ onCardSaved }: { onCardSaved: () => void }) {
                 <div key={chat.id}>
                   <button
                     type="button"
+                    aria-expanded={isExpanded}
                     onClick={() => setExpandedChatId(isExpanded ? null : chat.id)}
                     className="flex w-full items-center justify-between gap-[12px] px-[20px] py-[14px] text-left transition-colors hover:bg-[var(--clair-bg-canvas)]/55"
                   >

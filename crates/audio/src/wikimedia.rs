@@ -11,7 +11,11 @@ use crate::AudioSource;
 /// Official Wikimedia Commons API host (Lingua Libre CC-licensed native human recordings).
 pub const DEFAULT_WIKIMEDIA_BASE_URL: &str = "https://commons.wikimedia.org";
 
-const USER_AGENT: &str = "ClairLanguageApp/1.1.1 (https://github.com/Jestosner/Clair)";
+const USER_AGENT: &str = concat!(
+    "ClairLanguageApp/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/Jestosner/Clair)"
+);
 const MAX_AUDIO_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB guardrail per clip
 
 /// A freshly fetched native human recording from Wikimedia Commons.

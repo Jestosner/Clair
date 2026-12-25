@@ -74,14 +74,16 @@ jobs:
             - **`Clair_*_x64_en-US.msi`** — Standard Windows MSI package.
 
             ### Added
-            - **Multi-turn follow-up chat in the popup:** Follow-up questions now appear in a conversational chat thread below the original explanation instead of overwriting it, with safe inline formatting, RTL support, and retry on failed turns.
-            - **Optional saved chats in History:** Added a **Save chat** / **Update chat** button in the popup and a dedicated **Saved chats** tab inside **History** (SQLite migration v2, completely separate from plain lookup definitions, with per-chat delete and isolated clear controls).
-            - **Sentence mistake highlighting & corrected version:** **Grammar & Nuance** now highlights genuine spelling, accent, conjugation, agreement, or grammar mistakes inline, shows the full **Corrected** sentence with audio playback, and breaks down each fix with a concise reason (plus a fix-count badge when collapsed).
+            - **JSON backup restore & in-app data reset:** Added **Restore JSON** (preserving full FSRS scheduling state with duplicate detection) and a two-step confirmed **Reset local data** action (optional API key removal) in **Settings**.
+            - **Resilience & security hardening:** XML-fenced prompt inputs against prompt injection, bounded context and follow-up history sliding windows, explicit output token caps across Gemini and Groq, `429` cooldown circuit-breaker, `401` same-family failover short-circuiting, hotkey debounce/concurrency protection, root React `ErrorBoundary`, 5 MB log rotation, and a global panic-to-log hook.
+            - **CI dependency audits:** Added `npm run typecheck`, `npm audit`, and `rustsec/audit-check` to Windows CI.
 
             ### Changed
-            - Follow-up answers now use a dedicated plain-text multi-turn AI path across Gemini and Groq failover chains so replies feel natural and preserve the highlighted lookup unchanged.
+            - **Performance & size optimizations:** Shared pooled HTTP/2 client across lookups and update checks, cached Gemini JSON schema (`LazyLock`), SQLite prepared-statement caching with migration v3 and bounded cache/history caps (2,000 / 1,000), 150 MB oldest-first audio disk cache eviction with non-blocking I/O, compact JPEG OCR overlay previews, `panic = "abort"` release profile, window/tab code-splitting, and stripped legacy `.woff` fonts (~425 KB saved).
+            - **UI polish & accessibility:** Added initial loading skeletons to Review, Deck, and History (no empty-state flash), keyboard-accessible Deck rows, modal/accordion ARIA attributes, live notice regions, and cleaned up UI/copy slop.
+            - **Internal cleanup:** Renamed `crates/ai-gemini` to `crates/ai` (splitting out `gemini.rs`), `YouGlishPanel.tsx` to `RealClipsButton.tsx`, and Gemini key IPC commands to match Groq symmetrically; HTTP User-Agents now read the workspace version automatically.
 
             ### Removed
-            - Removed the old follow-up behavior that replaced the original highlighted explanation card in the popup.
+            - Removed the redundant `scripts/install-voice.ps1` script (superseded by the 1-click installer in **Extras**).
           releaseDraft: false
           prerelease: false

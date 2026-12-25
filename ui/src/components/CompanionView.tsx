@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   BookMarked,
   GraduationCap,
@@ -16,12 +16,13 @@ import { clairApi, type CompanionTab } from "../lib/api";
 import { useTheme } from "../lib/theme";
 import type { UpdateStatus } from "../types/clair";
 import { BrandLogoLockup } from "./BrandMark";
-import { DeckTab } from "./DeckTab";
-import { ExtrasTab } from "./ExtrasTab";
-import { HistoryTab } from "./HistoryTab";
-import { ReviewTab } from "./ReviewTab";
-import { SettingsTab } from "./SettingsTab";
-import { UpdatesTab } from "./UpdatesTab";
+
+const DeckTab = lazy(() => import("./DeckTab").then((m) => ({ default: m.DeckTab })));
+const ExtrasTab = lazy(() => import("./ExtrasTab").then((m) => ({ default: m.ExtrasTab })));
+const HistoryTab = lazy(() => import("./HistoryTab").then((m) => ({ default: m.HistoryTab })));
+const ReviewTab = lazy(() => import("./ReviewTab").then((m) => ({ default: m.ReviewTab })));
+const SettingsTab = lazy(() => import("./SettingsTab").then((m) => ({ default: m.SettingsTab })));
+const UpdatesTab = lazy(() => import("./UpdatesTab").then((m) => ({ default: m.UpdatesTab })));
 
 const NAV_ITEMS: { id: CompanionTab; label: string; icon: typeof GraduationCap }[] = [
   { id: "review", label: "Review", icon: GraduationCap },
@@ -165,10 +166,11 @@ export function CompanionView() {
                   <button
                     key={id}
                     type="button"
+                    aria-current={active ? "page" : undefined}
                     onClick={() => setActiveTab(id)}
                     className={`flex w-full items-center justify-between rounded-[12px] border px-[10px] py-[8px] text-left transition-colors ${
                       updateLit
-                        ? "border-[var(--clair-border-saffron)] bg-[var(--clair-bg-saffron-soft)] text-[var(--clair-text-saffron)] shadow-[0px_0px_5px_#e5b52147]"
+                        ? "border-[var(--clair-border-saffron)] bg-[var(--clair-bg-saffron-soft)] text-[var(--clair-text-saffron)]"
                         : active
                           ? "border-transparent bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)]"
                           : "border-transparent text-[var(--clair-text-secondary)] hover:bg-[var(--clair-bg-subtle)]/60 hover:text-[var(--clair-text-primary)]"
@@ -194,7 +196,7 @@ export function CompanionView() {
                     {updateLit && (
                       <span
                         aria-hidden="true"
-                        className="size-[8px] shrink-0 rounded-full bg-[var(--clair-bg-saffron-solid)] shadow-[0_0_8px_#e5b521]"
+                        className="size-[8px] shrink-0 rounded-full bg-[var(--clair-bg-saffron-solid)]"
                       />
                     )}
                   </button>
@@ -269,19 +271,27 @@ export function CompanionView() {
           </div>
 
           <main className="flex-1 overflow-y-auto">
-            {activeTab === "review" && (
-              <ReviewTab hotkey={hotkey} onDueChanged={refreshChrome} />
-            )}
-            {activeTab === "deck" && <DeckTab onCardsChanged={refreshChrome} />}
-            {activeTab === "history" && <HistoryTab onCardSaved={refreshChrome} />}
-            {activeTab === "extras" && <ExtrasTab />}
-            {activeTab === "settings" && <SettingsTab onSettingsSaved={refreshChrome} />}
-            {activeTab === "updates" && (
-              <UpdatesTab
-                updateStatus={updateStatus}
-                onUpdateStatusChange={setUpdateStatus}
-              />
-            )}
+            <Suspense
+              fallback={
+                <div className="px-[40px] py-[28px] text-[12px] text-[var(--clair-text-muted)]">
+                  Loading…
+                </div>
+              }
+            >
+              {activeTab === "review" && (
+                <ReviewTab hotkey={hotkey} onDueChanged={refreshChrome} />
+              )}
+              {activeTab === "deck" && <DeckTab onCardsChanged={refreshChrome} />}
+              {activeTab === "history" && <HistoryTab onCardSaved={refreshChrome} />}
+              {activeTab === "extras" && <ExtrasTab />}
+              {activeTab === "settings" && <SettingsTab onSettingsSaved={refreshChrome} />}
+              {activeTab === "updates" && (
+                <UpdatesTab
+                  updateStatus={updateStatus}
+                  onUpdateStatusChange={setUpdateStatus}
+                />
+              )}
+            </Suspense>
           </main>
         </div>
       </div>

@@ -5,19 +5,19 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::Utc;
-use clair_ai_gemini::{DEFAULT_GROQ_BASE_URL, list_groq_chat_models};
+use clair_ai::{DEFAULT_GROQ_BASE_URL, list_groq_chat_models_with_client};
 use clair_audio::{AudioCacheStats, AudioClip, PiperStatus};
 use clair_core::{
-    AppSettings, CardId, ChatRole, CoreError, Explanation, Flashcard, FollowUpMessage,
-    FollowUpRequest, LanguageCode, LookupHistoryEntry, NewFlashcard, RatingPreview, ReviewRating,
+    AppSettings, CardId, ChatRole, CoreError, Flashcard, FollowUpMessage, FollowUpRequest,
+    ImportSummary, LanguageCode, LookupHistoryEntry, NewFlashcard, RatingPreview, ReviewRating,
     SavedFollowUpChat, StudyStats, UpdateFlashcard, normalize_groq_model, normalize_phrase,
 };
 use clair_ocr::{OcrScript, OcrStatus};
 use clair_platform_win::{
     GEMINI_API_KEY_SECRET, GROQ_API_KEY_SECRET, capture_active_monitor, crop_monitor_region,
-    encode_rgba_to_png,
+    encode_rgba_to_jpeg,
 };
-use clair_storage_sqlite::export::{export_anki_csv, export_json};
+use clair_storage_sqlite::export::{export_anki_csv, export_json, parse_import_json};
 use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, Url,
@@ -39,8 +39,6 @@ use crate::windows;
 pub struct ExplainCommandInput {
     pub phrase: String,
     pub context: Option<String>,
-    pub follow_up_question: Option<String>,
-    pub previous_explanation: Option<Explanation>,
     #[serde(default)]
     pub force_refresh: bool,
 }
@@ -102,35 +100,24 @@ pub fn get_popup_chat(state: State<'_, AppState>) -> PopupChatState {
 
 #[tauri::command]
 pub async fn explain_text(
-    app: AppHandle,
     state: State<'_, AppState>,
     input: ExplainCommandInput,
 ) -> Result<LookupResult, CommandError> {
-    let has_follow_up = input
-        .follow_up_question
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty());
-
     let result = perform_lookup(
         &state,
         LookupOptions {
             raw_phrase: input.phrase,
             context: input.context,
-            follow_up_question: input.follow_up_question,
-            previous_explanation: input.previous_explanation,
             force_refresh: input.force_refresh,
         },
     )
     .await
     .map_err(CommandError::from)?;
 
-    if !has_follow_up {
-        state.clear_popup_chat();
-    }
+    state.clear_popup_chat();
     state.set_latest_lookup(LookupSnapshot::Ready {
         result: Box::new(result.clone()),
     });
-    let _ = app;
     Ok(result)
 }
 
@@ -331,7 +318,7 @@ pub fn get_service_status(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ServiceStatus, CommandError> {
-    let settings = state.storage.load_settings().map_err(CommandError::from)?;
+    let settings = state.get_settings().map_err(CommandError::from)?;
     let autostart_enabled = app
         .autolaunch()
         .is_enabled()
@@ -471,7 +458,7 @@ pub async fn open_real_clips(
     let url = Url::parse(&url_str)
         .map_err(|err| CommandError::internal(format!("invalid YouGlish URL: {err}")))?;
 
-    let title = format!("Clair — Real Clips ({})", phrase.trim());
+    let title = format!("Clair: Real Clips ({})", phrase.trim());
 
     if let Some(existing) = app.get_webview_window("clips") {
         let _ = existing.set_title(&title);
@@ -762,7 +749,7 @@ pub fn clear_followup_chats(
 
 #[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, CommandError> {
-    state.storage.load_settings().map_err(CommandError::from)
+    state.get_settings().map_err(CommandError::from)
 }
 
 #[tauri::command]
@@ -777,7 +764,7 @@ pub fn update_settings(
     settings.max_selection_chars = settings.max_selection_chars.clamp(100, 10_000);
     settings.daily_reminder_hour = settings.daily_reminder_hour.min(23);
 
-    let previous = state.storage.load_settings().map_err(CommandError::from)?;
+    let previous = state.get_settings().map_err(CommandError::from)?;
     let hotkey_changed = settings.hotkey != previous.hotkey;
 
     if hotkey_changed {
@@ -806,11 +793,12 @@ pub fn update_settings(
         .storage
         .save_settings(&settings)
         .map_err(CommandError::from)?;
+    state.set_cached_settings(settings.clone());
     Ok(settings)
 }
 
 #[tauri::command]
-pub fn get_api_key_status(state: State<'_, AppState>) -> Result<ApiKeyStatus, CommandError> {
+pub fn get_gemini_api_key_status(state: State<'_, AppState>) -> Result<ApiKeyStatus, CommandError> {
     let secret = state
         .secrets
         .get_secret(GEMINI_API_KEY_SECRET)
@@ -824,7 +812,7 @@ pub fn get_api_key_status(state: State<'_, AppState>) -> Result<ApiKeyStatus, Co
 }
 
 #[tauri::command]
-pub fn set_api_key(
+pub fn set_gemini_api_key(
     state: State<'_, AppState>,
     api_key: String,
 ) -> Result<ApiKeyStatus, CommandError> {
@@ -845,7 +833,7 @@ pub fn set_api_key(
 }
 
 #[tauri::command]
-pub fn delete_api_key(state: State<'_, AppState>) -> Result<ApiKeyStatus, CommandError> {
+pub fn delete_gemini_api_key(state: State<'_, AppState>) -> Result<ApiKeyStatus, CommandError> {
     state
         .secrets
         .delete_secret(GEMINI_API_KEY_SECRET)
@@ -916,7 +904,7 @@ pub async fn list_groq_models(state: State<'_, AppState>) -> Result<Vec<String>,
         .filter(|k| !k.is_empty())
         .ok_or_else(|| CommandError::from(clair_core::CoreError::AiAuthMissing))?;
 
-    list_groq_chat_models(&key, DEFAULT_GROQ_BASE_URL)
+    list_groq_chat_models_with_client(&state.http_client, &key, DEFAULT_GROQ_BASE_URL)
         .await
         .map_err(CommandError::from)
 }
@@ -927,8 +915,60 @@ pub fn export_cards_json(state: State<'_, AppState>) -> Result<String, CommandEr
 }
 
 #[tauri::command]
+pub fn import_cards_json(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    json: String,
+    overwrite_existing: Option<bool>,
+) -> Result<ImportSummary, CommandError> {
+    let bundle = parse_import_json(&json).map_err(CommandError::from)?;
+    let summary = state
+        .storage
+        .import_cards(&bundle.cards, overwrite_existing.unwrap_or(false))
+        .map_err(CommandError::from)?;
+
+    refresh_tray_due_count(&app);
+    let _ = app.emit(EVENT_CARDS_CHANGED, ());
+    info!(
+        imported = summary.imported,
+        updated = summary.updated,
+        skipped = summary.skipped,
+        total = summary.total_in_file,
+        "restored flashcards from JSON backup"
+    );
+    Ok(summary)
+}
+
+#[tauri::command]
 pub fn export_cards_anki_csv(state: State<'_, AppState>) -> Result<String, CommandError> {
     export_anki_csv(state.storage.as_ref()).map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn reset_local_data(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    include_api_keys: Option<bool>,
+) -> Result<(), CommandError> {
+    state.storage.reset_all_data().map_err(CommandError::from)?;
+    let _ = state.audio.clear_cache();
+    state.invalidate_settings_cache();
+
+    if include_api_keys.unwrap_or(false) {
+        let _ = state.secrets.delete_secret(GEMINI_API_KEY_SECRET);
+        let _ = state.secrets.delete_secret(GROQ_API_KEY_SECRET);
+    }
+
+    hotkey::publish_lookup(&app, &LookupSnapshot::Idle);
+    state.clear_popup_chat();
+    refresh_tray_due_count(&app);
+    let _ = app.emit(EVENT_CARDS_CHANGED, ());
+    let _ = app.emit(EVENT_CHATS_CHANGED, ());
+    info!(
+        cleared_api_keys = include_api_keys.unwrap_or(false),
+        "reset local Clair user data"
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -988,7 +1028,7 @@ pub async fn install_voice_model(
 ) -> Result<AudioStatus, CommandError> {
     let Some(_guard) = state.try_begin_voice_install() else {
         return Err(CommandError::internal(
-            "A voice download is already in progress — please wait for it to finish.",
+            "A voice download is already in progress. Please wait for it to finish.",
         ));
     };
 
@@ -1044,7 +1084,7 @@ pub async fn install_ocr_language(
 ) -> Result<OcrStatus, CommandError> {
     let Some(_guard) = state.try_begin_ocr_install() else {
         return Err(CommandError::internal(
-            "An OCR download is already in progress — please wait for it to finish.",
+            "An OCR download is already in progress. Please wait for it to finish.",
         ));
     };
 
@@ -1075,7 +1115,7 @@ pub async fn remove_ocr_language(
 ) -> Result<OcrStatus, CommandError> {
     let Some(_guard) = state.try_begin_ocr_install() else {
         return Err(CommandError::internal(
-            "An OCR download is currently in progress — please wait for it to finish.",
+            "An OCR download is currently in progress. Please wait for it to finish.",
         ));
     };
 
@@ -1098,7 +1138,7 @@ pub async fn remove_ocr_language(
 pub async fn clear_ocr_models(state: State<'_, AppState>) -> Result<ClearOcrResult, CommandError> {
     let Some(_guard) = state.try_begin_ocr_install() else {
         return Err(CommandError::internal(
-            "An OCR download is currently in progress — please wait for it to finish.",
+            "An OCR download is currently in progress. Please wait for it to finish.",
         ));
     };
 
@@ -1131,8 +1171,8 @@ pub async fn launch_screen_ocr(app: AppHandle) -> Result<(), CommandError> {
 
     let session = tauri::async_runtime::spawn_blocking(|| -> Result<OcrSession, CoreError> {
         let monitor = capture_active_monitor()?;
-        let png = encode_rgba_to_png(&monitor.rgba, monitor.width, monitor.height)?;
-        let preview_data_url = format!("data:image/png;base64,{}", BASE64.encode(png));
+        let jpeg = encode_rgba_to_jpeg(&monitor.rgba, monitor.width, monitor.height, 88)?;
+        let preview_data_url = format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg));
         Ok(OcrSession {
             monitor,
             preview_data_url,
@@ -1224,7 +1264,7 @@ pub async fn submit_ocr_region(
 
     let Some(session) = state.take_ocr_session() else {
         return Err(CommandError::internal(
-            "Screen OCR session expired — please click Scan screen (OCR) again.",
+            "Screen OCR session expired. Click Scan screen (OCR) again.",
         ));
     };
 
@@ -1242,7 +1282,7 @@ pub async fn submit_ocr_region(
                 &LookupSnapshot::Error {
                     phrase: None,
                     error: CommandError::internal(
-                        "Selection was too small — drag a box around the text you want Clair to read.",
+                        "Selection was too small. Drag a box around the text you want Clair to read.",
                     ),
                 },
             );
@@ -1253,8 +1293,7 @@ pub async fn submit_ocr_region(
     };
 
     let target_lang = state
-        .storage
-        .load_settings()
+        .get_settings()
         .map_or_else(|_| LanguageCode::english(), |s| s.target_lang);
 
     let initial_status = if state.ocr.is_ready() {
@@ -1322,7 +1361,7 @@ async fn run_ocr_and_lookup(
                 &LookupSnapshot::Error {
                     phrase: None,
                     error: CommandError::internal(
-                        "No readable text was found in that screen region — try dragging a tighter box, or install additional OCR language packs in Extras.",
+                        "No readable text was found in that screen region. Try dragging a tighter box, or install additional OCR language packs in Extras.",
                     ),
                 },
             );
@@ -1357,8 +1396,6 @@ async fn run_ocr_and_lookup(
         LookupOptions {
             raw_phrase: extracted_phrase.clone(),
             context: None,
-            follow_up_question: None,
-            previous_explanation: None,
             force_refresh: false,
         },
     )

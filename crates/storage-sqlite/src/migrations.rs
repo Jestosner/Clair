@@ -15,6 +15,10 @@ const MIGRATIONS: &[Migration] = &[
         version: 2,
         sql: include_str!("../migrations/002_followup_chats.sql"),
     },
+    Migration {
+        version: 3,
+        sql: include_str!("../migrations/003_cache_indexes.sql"),
+    },
 ];
 
 /// Applies all pending SQL migrations atomically using SQLite's `PRAGMA user_version`.

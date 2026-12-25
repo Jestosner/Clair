@@ -22,7 +22,7 @@ tauri-build.workspace = true
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
-clair-ai-gemini.workspace = true
+clair-ai.workspace = true
 clair-audio.workspace = true
 clair-core.workspace = true
 clair-ocr.workspace = true

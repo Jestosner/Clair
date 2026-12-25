@@ -1,9 +1,8 @@
+use std::sync::LazyLock;
+
 use serde_json::{Value, json};
 
-/// OpenAPI-style JSON schema passed to Gemini's `generationConfig.responseSchema`
-/// so responses strictly conform to `clair_core::Explanation`.
-#[must_use]
-pub fn explanation_response_schema() -> Value {
+static EXPLANATION_SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     json!({
         "type": "OBJECT",
         "required": [
@@ -80,4 +79,11 @@ pub fn explanation_response_schema() -> Value {
             }
         }
     })
+});
+
+/// Cached OpenAPI-style JSON schema passed to Gemini's `generationConfig.responseSchema`
+/// so responses strictly conform to `clair_core::Explanation` without per-request allocations.
+#[must_use]
+pub fn explanation_response_schema() -> &'static Value {
+    &EXPLANATION_SCHEMA
 }

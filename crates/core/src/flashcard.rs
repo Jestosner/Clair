@@ -388,6 +388,16 @@ pub struct ExportBundle {
     pub cards: Vec<Flashcard>,
 }
 
+/// Summary returned after restoring flashcards from a portable JSON backup bundle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSummary {
+    pub imported: u64,
+    pub updated: u64,
+    pub skipped: u64,
+    pub total_in_file: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

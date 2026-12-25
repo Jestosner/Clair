@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
   Download,
   KeyRound,
   RefreshCw,
+  Trash2,
+  Upload,
   Zap,
 } from "lucide-react";
 
@@ -47,9 +49,14 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
   const [fallbackModelsInput, setFallbackModelsInput] = useState("");
   const [csvDoneLabel, setCsvDoneLabel] = useState<string | null>(null);
   const [jsonDoneLabel, setJsonDoneLabel] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [resetIncludeKeys, setResetIncludeKeys] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   const refreshLiveGroqModels = useCallback(async (showFeedback = false) => {
     setLoadingGroqModels(true);
@@ -74,7 +81,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
   useEffect(() => {
     void Promise.all([
       clairApi.getSettings(),
-      clairApi.getApiKeyStatus(),
+      clairApi.getGeminiApiKeyStatus(),
       clairApi.getGroqApiKeyStatus(),
     ])
       .then(([s, k, gk]) => {
@@ -137,7 +144,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         setNotice({ kind: "ok", text: "Groq API key stored in Windows Credential Manager." });
         void refreshLiveGroqModels(false);
       } else {
-        const updated = await clairApi.setApiKey(raw);
+        const updated = await clairApi.setGeminiApiKey(raw);
         setKeyStatus(updated);
         setApiKeyInput("");
         setNotice({ kind: "ok", text: "Gemini API key stored in Windows Credential Manager." });
@@ -157,7 +164,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         setLiveGroqModels([]);
         setNotice({ kind: "ok", text: "Groq API key removed." });
       } else {
-        const updated = await clairApi.deleteApiKey();
+        const updated = await clairApi.deleteGeminiApiKey();
         setKeyStatus(updated);
         setNotice({ kind: "ok", text: "Gemini API key removed." });
       }
@@ -194,6 +201,55 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
     }
   };
 
+  const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || restoring) return;
+
+    setRestoring(true);
+    try {
+      const rawJson = await file.text();
+      const summary = await clairApi.importCardsJson(rawJson, false);
+      setNotice({
+        kind: "ok",
+        text: `Restored ${summary.imported} ${summary.imported === 1 ? "card" : "cards"}${
+          summary.skipped > 0 ? ` (${summary.skipped} already in deck)` : ""
+        }.`,
+      });
+      onSettingsSaved();
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleConfirmReset = async () => {
+    if (resetting) return;
+    setResetting(true);
+    try {
+      await clairApi.resetLocalData(resetIncludeKeys);
+      if (resetIncludeKeys) {
+        setKeyStatus({ configured: false, maskedPreview: null });
+        setGroqKeyStatus({ configured: false, maskedPreview: null });
+        setLiveGroqModels([]);
+      }
+      setResetConfirmOpen(false);
+      setResetIncludeKeys(false);
+      setNotice({
+        kind: "ok",
+        text: resetIncludeKeys
+          ? "Cleared all local data and removed saved API keys."
+          : "Cleared all local cards, history, saved chats, and audio cache.",
+      });
+      onSettingsSaved();
+    } catch (err) {
+      setNotice({ kind: "err", text: parseCommandError(err).message });
+    } finally {
+      setResetting(false);
+    }
+  };
+
   if (!settings) {
     return (
       <div className="px-[40px] py-[28px] text-[12px] text-[var(--clair-text-muted)]">
@@ -225,6 +281,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         </h1>
         {notice && (
           <span
+            aria-live="polite"
             className={`max-w-[420px] truncate rounded-[6px] px-[10px] py-[4px] text-[11px] font-medium ${
               notice.kind === "ok"
                 ? "bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
@@ -262,7 +319,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
             htmlFor="max-chars-guardrail"
             className="text-[12px] leading-[18px] text-[var(--clair-text-primary)]"
           >
-            Max Highlighted Characters Guardrail
+            Max highlighted characters
           </label>
           <input
             id="max-chars-guardrail"
@@ -556,58 +613,130 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
           DATA &amp; BACKUPS
         </h2>
         <p className="text-[11px] leading-[15px] text-[var(--clair-text-muted)]">
-          All flashcards and history stay locally. Export anytime for Anki or backups.
+          All flashcards and history stay locally. Export, restore from JSON, or clear local data anytime.
         </p>
-        <div className="flex flex-wrap items-center gap-[8px] pt-[4px]">
-          <button
-            type="button"
-            onClick={() => void handleExportCsv()}
-            className={`inline-flex items-center gap-[6px] rounded-[8px] border px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors ${
-              csvDoneLabel
-                ? "border-[var(--clair-border-emerald)] bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
-                : "border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
-            }`}
-          >
-            {csvDoneLabel ? (
-              <>
-                <Check className="size-[13px]" />
-                Done!
-              </>
-            ) : (
-              <>
-                <Download className="size-[13px]" />
-                Export CSV
-              </>
+        <input
+          ref={restoreInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={(e) => void handleRestoreFile(e)}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-[8px] pt-[4px]">
+          <div className="flex flex-wrap items-center gap-[8px]">
+            <button
+              type="button"
+              onClick={() => void handleExportCsv()}
+              className={`inline-flex items-center gap-[6px] rounded-[8px] border px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors ${
+                csvDoneLabel
+                  ? "border-[var(--clair-border-emerald)] bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
+                  : "border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
+              }`}
+            >
+              {csvDoneLabel ? (
+                <>
+                  <Check className="size-[13px]" />
+                  Done!
+                </>
+              ) : (
+                <>
+                  <Download className="size-[13px]" />
+                  Export CSV
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportJson()}
+              className={`inline-flex items-center gap-[6px] rounded-[8px] border px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors ${
+                jsonDoneLabel
+                  ? "border-[var(--clair-border-emerald)] bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
+                  : "border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
+              }`}
+            >
+              {jsonDoneLabel ? (
+                <>
+                  <Check className="size-[13px]" />
+                  Done!
+                </>
+              ) : (
+                <>
+                  <Download className="size-[13px]" />
+                  Export JSON
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={restoring}
+              onClick={() => restoreInputRef.current?.click()}
+              className="inline-flex items-center gap-[6px] rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] text-[var(--clair-text-primary)] transition-colors hover:bg-[var(--clair-bg-subtle)] disabled:opacity-50"
+            >
+              <Upload className="size-[13px]" />
+              {restoring ? "Restoring…" : "Restore JSON"}
+            </button>
+            {(csvDoneLabel || jsonDoneLabel) && (
+              <span className="inline-flex items-center gap-[4px] text-[11px] font-medium text-[var(--clair-text-emerald)]">
+                <Check className="size-[12px]" />
+                Saved {csvDoneLabel ?? jsonDoneLabel}
+              </span>
             )}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExportJson()}
-            className={`inline-flex items-center gap-[6px] rounded-[8px] border px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors ${
-              jsonDoneLabel
-                ? "border-[var(--clair-border-emerald)] bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
-                : "border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
-            }`}
-          >
-            {jsonDoneLabel ? (
-              <>
-                <Check className="size-[13px]" />
-                Done!
-              </>
-            ) : (
-              <>
-                <Download className="size-[13px]" />
-                JSON
-              </>
-            )}
-          </button>
-          {(csvDoneLabel || jsonDoneLabel) && (
-            <span className="inline-flex items-center gap-[4px] text-[11px] font-medium text-[var(--clair-text-emerald)]">
-              <Check className="size-[12px]" />
-              Saved {csvDoneLabel ?? jsonDoneLabel}
-            </span>
+          </div>
+
+          {!resetConfirmOpen && (
+            <button
+              type="button"
+              onClick={() => setResetConfirmOpen(true)}
+              className="inline-flex items-center gap-[5px] rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[10px] py-[6px] text-[11px] font-semibold leading-[14px] text-[var(--clair-text-secondary)] transition-colors hover:border-[var(--clair-border-rose)] hover:text-[var(--clair-text-rose)]"
+            >
+              <Trash2 className="size-[12px]" />
+              Reset local data
+            </button>
           )}
         </div>
+
+        {resetConfirmOpen && (
+          <div
+            role="alertdialog"
+            aria-label="Confirm local data reset"
+            className="mt-[6px] flex flex-wrap items-center justify-between gap-[10px] rounded-[10px] border border-[var(--clair-border-rose)] bg-[var(--clair-bg-rose-soft)] px-[12px] py-[9px]"
+          >
+            <div className="flex flex-col gap-[4px]">
+              <span className="text-[11.5px] font-semibold text-[var(--clair-text-rose)]">
+                Delete all flashcards, review logs, cache, history, and saved chats?
+              </span>
+              <label className="inline-flex items-center gap-[6px] text-[11px] text-[var(--clair-text-primary)]">
+                <input
+                  type="checkbox"
+                  checked={resetIncludeKeys}
+                  onChange={(e) => setResetIncludeKeys(e.target.checked)}
+                />
+                Also remove saved Gemini and Groq API keys
+              </label>
+            </div>
+            <div className="flex items-center gap-[6px]">
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={() => {
+                  setResetConfirmOpen(false);
+                  setResetIncludeKeys(false);
+                }}
+                className="rounded-[7px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[10px] py-[5px] text-[11px] font-semibold text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={() => void handleConfirmReset()}
+                className="rounded-[7px] bg-[var(--clair-text-rose)] px-[10px] py-[5px] text-[11px] font-semibold text-white transition-[filter] hover:brightness-95 disabled:opacity-50"
+              >
+                {resetting ? "Resetting…" : "Confirm reset"}
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

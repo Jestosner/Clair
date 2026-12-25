@@ -3,7 +3,7 @@ import { ArrowRight, BookOpen, CheckCircle2 } from "lucide-react";
 
 import type { Explanation, SentenceCorrection } from "../types/clair";
 import { RegisterBadge, SpeakButton } from "./RegisterBadge";
-import { RealClipsButton } from "./YouGlishPanel";
+import { RealClipsButton } from "./RealClipsButton";
 
 interface HighlightSpan {
   start: number;

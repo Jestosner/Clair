@@ -96,7 +96,7 @@ fn build_tray_menu(
     due_count: u64,
 ) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let due_label = if due_count == 0 {
-        "Review Cards — All caught up".to_owned()
+        "Review Cards (All caught up)".to_owned()
     } else if due_count == 1 {
         "Review Due Cards (1 due)".to_owned()
     } else {
@@ -125,8 +125,8 @@ fn build_tray_menu(
 
 fn format_tooltip(due_count: u64) -> String {
     match due_count {
-        0 => "Clair — All caught up".to_owned(),
-        1 => "Clair — 1 card due for review".to_owned(),
-        n => format!("Clair — {n} cards due for review"),
+        0 => "Clair: All caught up".to_owned(),
+        1 => "Clair: 1 card due for review".to_owned(),
+        n => format!("Clair: {n} cards due for review"),
     }
 }

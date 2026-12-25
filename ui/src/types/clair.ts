@@ -226,6 +226,13 @@ export interface ApiKeyStatus {
   maskedPreview: string | null;
 }
 
+export interface ImportSummary {
+  imported: number;
+  updated: number;
+  skipped: number;
+  totalInFile: number;
+}
+
 export type AudioSource = "wikimedia_human" | "piper_neural";
 
 export interface AudioClip {

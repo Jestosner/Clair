@@ -44,12 +44,18 @@ class HybridHumanPronunciation implements PronunciationProvider {
   readonly name = "Clair Hybrid Human Audio";
   private activeAudio: HTMLAudioElement | null = null;
   private activeBlobUrl: string | null = null;
+  private playbackGen = 0;
 
   isSupported(): boolean {
     return typeof window !== "undefined";
   }
 
   stop(): void {
+    this.playbackGen += 1;
+    this.cleanupActiveMedia();
+  }
+
+  private cleanupActiveMedia(): void {
     if (this.activeAudio) {
       this.activeAudio.pause();
       this.activeAudio.currentTime = 0;
@@ -74,11 +80,16 @@ class HybridHumanPronunciation implements PronunciationProvider {
       return null;
     }
 
-    this.stop();
+    this.playbackGen += 1;
+    const gen = this.playbackGen;
+    this.cleanupActiveMedia();
 
     // Tier 1 & 2: Rust AudioService (permanent disk cache -> Wikimedia human -> local Piper neural)
     try {
       const clip = await clairApi.resolvePronunciation(trimmed, langCode);
+      if (this.playbackGen !== gen) {
+        return null;
+      }
       if (clip) {
         const result: PlaybackResult = {
           origin: clip.source,
@@ -92,7 +103,14 @@ class HybridHumanPronunciation implements PronunciationProvider {
         return result;
       }
     } catch {
+      if (this.playbackGen !== gen) {
+        return null;
+      }
       // Non-fatal: fall through to Web Speech API so the button always works.
+    }
+
+    if (this.playbackGen !== gen) {
+      return null;
     }
 
     // Tier 3: Built-in Web Speech API fallback (works on arbitrary full sentences).

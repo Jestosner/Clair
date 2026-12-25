@@ -1,4 +1,5 @@
 use std::str::FromStr;
+use std::time::Duration;
 
 use clair_core::{CoreError, LanguageCode, detect_script_language};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -62,12 +63,18 @@ pub fn register_hotkey<R: Runtime>(
     Ok(())
 }
 
+const HOTKEY_DEBOUNCE: Duration = Duration::from_millis(350);
+
 /// Captures highlighted text off the UI thread, positions and shows the Lookup Popup near the
 /// cursor, and streams state transitions (`Loading` -> `Ready` / `Error`) to the popup.
 pub fn trigger_selection_lookup<R: Runtime>(app: AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        let settings = match state.storage.load_settings() {
+        let Some(capture_guard) = state.try_begin_lookup_capture(HOTKEY_DEBOUNCE) else {
+            return;
+        };
+
+        let settings = match state.get_settings() {
             Ok(s) => s,
             Err(err) => {
                 publish_lookup(
@@ -88,6 +95,7 @@ pub fn trigger_selection_lookup<R: Runtime>(app: AppHandle<R>) {
         let capture_result =
             tauri::async_runtime::spawn_blocking(move || capturer.capture_selection(max_chars))
                 .await;
+        drop(capture_guard);
 
         let selection = match capture_result {
             Ok(Ok(sel)) => sel,
@@ -135,8 +143,6 @@ pub fn trigger_selection_lookup<R: Runtime>(app: AppHandle<R>) {
             LookupOptions {
                 raw_phrase: selection.text,
                 context: None,
-                follow_up_question: None,
-                previous_explanation: None,
                 force_refresh: false,
             },
         )

@@ -9,9 +9,9 @@ import type {
   AudioStatus,
   ClearOcrResult,
   CommandError,
-  Explanation,
   Flashcard,
   FollowUpReply,
+  ImportSummary,
   LookupHistoryEntry,
   LookupResult,
   LookupSnapshot,
@@ -94,16 +94,12 @@ export const clairApi = {
   explainText: (input: {
     phrase: string;
     context?: string | null;
-    followUpQuestion?: string | null;
-    previousExplanation?: Explanation | null;
     forceRefresh?: boolean;
   }) =>
     invoke<LookupResult>("explain_text", {
       input: {
         phrase: input.phrase,
         context: input.context ?? null,
-        followUpQuestion: input.followUpQuestion ?? null,
-        previousExplanation: input.previousExplanation ?? null,
         forceRefresh: input.forceRefresh ?? false,
       },
     }),
@@ -158,16 +154,20 @@ export const clairApi = {
 
   getSettings: () => invoke<AppSettings>("get_settings"),
   updateSettings: (settings: AppSettings) => invoke<AppSettings>("update_settings", { settings }),
-  getApiKeyStatus: () => invoke<ApiKeyStatus>("get_api_key_status"),
-  setApiKey: (apiKey: string) => invoke<ApiKeyStatus>("set_api_key", { apiKey }),
-  deleteApiKey: () => invoke<ApiKeyStatus>("delete_api_key"),
+  getGeminiApiKeyStatus: () => invoke<ApiKeyStatus>("get_gemini_api_key_status"),
+  setGeminiApiKey: (apiKey: string) => invoke<ApiKeyStatus>("set_gemini_api_key", { apiKey }),
+  deleteGeminiApiKey: () => invoke<ApiKeyStatus>("delete_gemini_api_key"),
   getGroqApiKeyStatus: () => invoke<ApiKeyStatus>("get_groq_api_key_status"),
   setGroqApiKey: (apiKey: string) => invoke<ApiKeyStatus>("set_groq_api_key", { apiKey }),
   deleteGroqApiKey: () => invoke<ApiKeyStatus>("delete_groq_api_key"),
   listGroqModels: () => invoke<string[]>("list_groq_models"),
 
   exportCardsJson: () => invoke<string>("export_cards_json"),
+  importCardsJson: (json: string, overwriteExisting = false) =>
+    invoke<ImportSummary>("import_cards_json", { json, overwriteExisting }),
   exportCardsAnkiCsv: () => invoke<string>("export_cards_anki_csv"),
+  resetLocalData: (includeApiKeys = false) =>
+    invoke<void>("reset_local_data", { includeApiKeys }),
 
   resolvePronunciation: (phrase: string, sourceLang: string) =>
     invoke<AudioClip | null>("resolve_pronunciation", { phrase, sourceLang }),

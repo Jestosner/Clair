@@ -19,7 +19,11 @@ pub const EVENT_UPDATE_STATUS: &str = "clair://update-status";
 
 const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/Jestosner/Clair/releases/latest";
-const USER_AGENT: &str = "ClairLanguageApp/1.1.1 (https://github.com/Jestosner/Clair)";
+const USER_AGENT: &str = concat!(
+    "ClairLanguageApp/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/Jestosner/Clair)"
+);
 
 /// Current lifecycle state of Clair's automatic updater, mirrored to the Companion & Updates UI.
 #[derive(Debug, Clone, Serialize)]
@@ -95,7 +99,7 @@ pub fn spawn_startup_update_check(app: AppHandle) {
 
         let auto_enabled = app
             .try_state::<AppState>()
-            .and_then(|s| s.storage.load_settings().ok())
+            .and_then(|s| s.get_settings().ok())
             .is_none_or(|settings| settings.auto_update_enabled);
 
         if let Err(err) = check_and_maybe_install(&app, auto_enabled, true).await {
@@ -155,7 +159,13 @@ pub async fn check_and_maybe_install(
                 error = %primary_err,
                 "signed updater manifest unavailable; checking GitHub Releases API fallback"
             );
-            match fetch_github_release_status(GITHUB_LATEST_RELEASE_URL, &current_version).await {
+            match fetch_github_release_status(
+                &state.http_client,
+                GITHUB_LATEST_RELEASE_URL,
+                &current_version,
+            )
+            .await
+            {
                 Ok(status) => {
                     publish_status(app, &status);
                     Ok(status)
@@ -209,19 +219,15 @@ async fn finish_signed_update(
 }
 
 async fn fetch_github_release_status(
+    client: &reqwest::Client,
     endpoint: &str,
     current_version: &str,
 ) -> Result<UpdateStatus, String> {
-    let client = reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|err| format!("failed building update HTTP client: {err}"))?;
-
     let response = client
         .get(endpoint)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
         .header("Accept", "application/vnd.github+json")
+        .timeout(Duration::from_secs(20))
         .send()
         .await
         .map_err(|err| format!("unable to reach GitHub Releases: {err}"))?;

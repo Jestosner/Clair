@@ -113,7 +113,7 @@ impl MultiScriptOcrEngine {
         let installed = installed_scripts(&self.models_dir);
         if installed.is_empty() {
             return Err(CoreError::Platform(
-                "No OCR language pack is installed — download one in Extras → Screen OCR Languages."
+                "No OCR language pack is installed. Download one in Extras → Screen OCR Languages."
                     .to_owned(),
             ));
         }

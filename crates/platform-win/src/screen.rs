@@ -147,6 +147,44 @@ pub fn encode_rgba_to_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8
     Ok(out)
 }
 
+/// Encodes an RGBA8 monitor capture into a compact RGB JPEG preview for the Screen OCR overlay.
+///
+/// Lossless RGBA remains in `CapturedMonitor` for exact OCR cropping, while JPEG cuts the IPC
+/// overlay payload by roughly 10-20x on 1440p/4K displays.
+pub fn encode_rgba_to_jpeg(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    quality: u8,
+) -> Result<Vec<u8>, CoreError> {
+    let pixels = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| CoreError::Platform("JPEG dimensions overflow".to_owned()))?;
+    let expected = pixels
+        .checked_mul(4)
+        .ok_or_else(|| CoreError::Platform("JPEG buffer length overflow".to_owned()))?;
+    if rgba.len() != expected {
+        return Err(CoreError::Platform(
+            "RGBA buffer length did not match JPEG dimensions".to_owned(),
+        ));
+    }
+
+    let mut rgb = Vec::with_capacity(pixels.saturating_mul(3));
+    for px in rgba.as_chunks::<4>().0 {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+
+    let mut out = Vec::with_capacity(expected / 16);
+    let mut encoder =
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(40, 95));
+    encoder
+        .encode(&rgb, width, height, image::ExtendedColorType::Rgb8)
+        .map_err(|err| CoreError::Platform(format!("failed encoding JPEG preview: {err}")))?;
+    Ok(out)
+}
+
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn fraction_to_pixel(frac: f64, total: u32) -> u32 {
     let clamped = frac.clamp(0.0, 1.0);
@@ -235,5 +273,41 @@ mod tests {
         let (scaled, w, h) = downscale_if_large(rgba, 2000, 1000);
         assert_eq!((w, h), (1000, 500));
         assert_eq!(scaled.len(), 1000 * 500 * 4);
+    }
+
+    #[test]
+    fn encodes_compact_jpeg_preview_smaller_than_png() {
+        // Use a deterministic photographic/noisy buffer (unlike a repeating sawtooth ramp) so
+        // PNG cannot trivially deflate identical rows away.
+        let (w, h) = (320u32, 180u32);
+        let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
+        let mut seed = 0x1234_5678u32;
+        for y in 0..h {
+            for x in 0..w {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let jitter = u8::try_from(seed >> 24).unwrap_or(0);
+                rgba.push(
+                    u8::try_from((x * 255) / w)
+                        .unwrap_or(0)
+                        .wrapping_add(jitter % 16),
+                );
+                rgba.push(
+                    u8::try_from((y * 255) / h)
+                        .unwrap_or(0)
+                        .wrapping_add((jitter >> 4) % 16),
+                );
+                rgba.push(128u8.wrapping_add(jitter % 24));
+                rgba.push(255);
+            }
+        }
+        let png = encode_rgba_to_png(&rgba, w, h).expect("png");
+        let jpg = encode_rgba_to_jpeg(&rgba, w, h, 88).expect("jpeg");
+        assert!(jpg.starts_with(&[0xFF, 0xD8, 0xFF]));
+        assert!(
+            jpg.len() < png.len(),
+            "expected JPEG ({}) smaller than PNG ({})",
+            jpg.len(),
+            png.len()
+        );
     }
 }

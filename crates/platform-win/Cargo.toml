@@ -19,6 +19,7 @@ missing_panics_doc = "allow"
 [dependencies]
 arboard.workspace = true
 clair-core.workspace = true
+image.workspace = true
 keyring.workspace = true
 png.workspace = true
 

@@ -1,12 +1,16 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use clair_ai::{ProviderCooldowns, build_http_client};
 use clair_audio::AudioService;
 use clair_core::{
-    Explanation, FollowUpMessage, LanguageCode, Scheduler, SecretStore, SelectionCapturer, Storage,
+    AppSettings, CoreError, Explanation, FollowUpMessage, LanguageCode, Scheduler, SecretStore,
+    SelectionCapturer, Storage,
 };
 use clair_ocr::LocalOcrService;
 use clair_platform_win::CapturedMonitor;
+use reqwest::Client;
 use serde::Serialize;
 
 use crate::error::CommandError;
@@ -72,8 +76,13 @@ pub struct AppState {
     pub secrets: Arc<dyn SecretStore>,
     pub audio: Arc<AudioService>,
     pub ocr: Arc<LocalOcrService>,
+    pub http_client: Client,
+    pub provider_cooldowns: ProviderCooldowns,
     popup_pinned: AtomicBool,
     popup_idle_gen: AtomicU64,
+    lookup_capture_active: AtomicBool,
+    last_hotkey_at: Mutex<Option<Instant>>,
+    cached_settings: Mutex<Option<AppSettings>>,
     voice_install_active: AtomicBool,
     ocr_install_active: AtomicBool,
     update_check_active: AtomicBool,
@@ -103,6 +112,8 @@ impl AppState {
         audio: Arc<AudioService>,
         ocr: Arc<LocalOcrService>,
     ) -> Self {
+        let http_client =
+            build_http_client(Duration::from_secs(20)).unwrap_or_else(|_| Client::new());
         Self {
             storage,
             scheduler,
@@ -110,8 +121,13 @@ impl AppState {
             secrets,
             audio,
             ocr,
+            http_client,
+            provider_cooldowns: ProviderCooldowns::new(),
             popup_pinned: AtomicBool::new(false),
             popup_idle_gen: AtomicU64::new(0),
+            lookup_capture_active: AtomicBool::new(false),
+            last_hotkey_at: Mutex::new(None),
+            cached_settings: Mutex::new(None),
             voice_install_active: AtomicBool::new(false),
             ocr_install_active: AtomicBool::new(false),
             update_check_active: AtomicBool::new(false),
@@ -121,6 +137,59 @@ impl AppState {
             ocr_session: Mutex::new(None),
             update_status: Mutex::new(UpdateStatus::default()),
         }
+    }
+
+    /// Returns cached settings if available, otherwise loads from SQLite and populates the cache.
+    pub fn get_settings(&self) -> Result<AppSettings, CoreError> {
+        if let Ok(guard) = self.cached_settings.lock()
+            && let Some(cached) = guard.as_ref()
+        {
+            return Ok(cached.clone());
+        }
+        let loaded = self.storage.load_settings()?;
+        if let Ok(mut guard) = self.cached_settings.lock() {
+            *guard = Some(loaded.clone());
+        }
+        Ok(loaded)
+    }
+
+    pub fn set_cached_settings(&self, settings: AppSettings) {
+        if let Ok(mut guard) = self.cached_settings.lock() {
+            *guard = Some(settings);
+        }
+    }
+
+    pub fn invalidate_settings_cache(&self) {
+        if let Ok(mut guard) = self.cached_settings.lock() {
+            *guard = None;
+        }
+    }
+
+    /// Prevents concurrent clipboard captures and debounces rapid hotkey double-taps.
+    #[must_use]
+    pub fn try_begin_lookup_capture(&self, debounce: Duration) -> Option<FlagGuard<'_>> {
+        let now = Instant::now();
+        {
+            let guard = self.last_hotkey_at.lock().ok()?;
+            if let Some(prev) = *guard
+                && now.duration_since(prev) < debounce
+            {
+                return None;
+            }
+        }
+
+        let acquired = self
+            .lookup_capture_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok();
+        if !acquired {
+            return None;
+        }
+
+        if let Ok(mut guard) = self.last_hotkey_at.lock() {
+            *guard = Some(now);
+        }
+        Some(FlagGuard(&self.lookup_capture_active))
     }
 
     #[must_use]

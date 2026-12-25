@@ -9,12 +9,15 @@ use std::sync::{Mutex, MutexGuard};
 use chrono::{DateTime, TimeZone, Utc};
 use clair_core::{
     AppSettings, CardId, CardState, CoreError, ExampleSentence, Explanation, Flashcard,
-    FollowUpMessage, LanguageCode, LookupHistoryEntry, NewLookupRecord, Register, ReviewRecord,
-    SavedFollowUpChat, SrsState, Storage, StudyStats, UpdateFlashcard, normalize_phrase,
+    FollowUpMessage, ImportSummary, LanguageCode, LookupHistoryEntry, NewLookupRecord, Register,
+    ReviewRecord, SavedFollowUpChat, SrsState, Storage, StudyStats, UpdateFlashcard,
+    normalize_phrase,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 const SETTINGS_KEY: &str = "default";
+const MAX_LOOKUP_CACHE_ROWS: usize = 2_000;
+const MAX_LOOKUP_HISTORY_ROWS: usize = 1_000;
 
 /// Thread-safe SQLite implementation of [`Storage`].
 ///
@@ -62,6 +65,7 @@ impl SqliteStorage {
             "PRAGMA foreign_keys = ON;
              PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
+             PRAGMA temp_store = MEMORY;
              PRAGMA busy_timeout = 5000;",
         )
         .map_err(|err| CoreError::Storage(format!("failed to configure SQLite pragmas: {err}")))?;
@@ -87,11 +91,15 @@ impl Storage for SqliteStorage {
         target_lang: &LanguageCode,
     ) -> Result<Option<Explanation>, CoreError> {
         let conn = self.lock_conn()?;
-        let json: Option<String> = conn
-            .query_row(
+        let mut stmt = conn
+            .prepare_cached(
                 "SELECT explanation_json
                  FROM lookup_cache
                  WHERE source_lang = ?1 AND target_lang = ?2 AND normalized_phrase = ?3",
+            )
+            .map_err(map_db_err)?;
+        let json: Option<String> = stmt
+            .query_row(
                 params![
                     source_lang.as_str(),
                     target_lang.as_str(),
@@ -153,6 +161,8 @@ impl Storage for SqliteStorage {
         )
         .map_err(map_db_err)?;
 
+        prune_lookup_tables(&tx, MAX_LOOKUP_CACHE_ROWS, MAX_LOOKUP_HISTORY_ROWS)?;
+
         tx.commit().map_err(map_db_err)?;
         Ok(())
     }
@@ -161,7 +171,7 @@ impl Storage for SqliteStorage {
         let conn = self.lock_conn()?;
         let limit_i64 = i64::try_from(limit).unwrap_or(100);
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT id, source_lang, target_lang, phrase, normalized_phrase,
                         context, explanation_json, created_at
                  FROM lookup_history
@@ -238,7 +248,7 @@ impl Storage for SqliteStorage {
         let conn = self.lock_conn()?;
         let limit_i64 = i64::try_from(limit).unwrap_or(100);
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT id, source_lang, target_lang, phrase, normalized_phrase, context,
                         explanation_json, messages_json, created_at, updated_at
                  FROM followup_chats
@@ -282,12 +292,14 @@ impl Storage for SqliteStorage {
         source_lang: &LanguageCode,
     ) -> Result<Option<Flashcard>, CoreError> {
         let conn = self.lock_conn()?;
-        let row = conn
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {FLASHCARD_COLUMNS} FROM flashcards
+                 WHERE source_lang = ?1 AND normalized_phrase = ?2"
+            ))
+            .map_err(map_db_err)?;
+        let row = stmt
             .query_row(
-                &format!(
-                    "SELECT {FLASHCARD_COLUMNS} FROM flashcards
-                     WHERE source_lang = ?1 AND normalized_phrase = ?2"
-                ),
                 params![source_lang.as_str(), normalized_phrase],
                 row_to_flashcard,
             )
@@ -299,12 +311,13 @@ impl Storage for SqliteStorage {
 
     fn get_card(&self, id: CardId) -> Result<Option<Flashcard>, CoreError> {
         let conn = self.lock_conn()?;
-        let row = conn
-            .query_row(
-                &format!("SELECT {FLASHCARD_COLUMNS} FROM flashcards WHERE id = ?1"),
-                params![id.to_string()],
-                row_to_flashcard,
-            )
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {FLASHCARD_COLUMNS} FROM flashcards WHERE id = ?1"
+            ))
+            .map_err(map_db_err)?;
+        let row = stmt
+            .query_row(params![id.to_string()], row_to_flashcard)
             .optional()
             .map_err(map_db_err)?;
 
@@ -491,7 +504,7 @@ impl Storage for SqliteStorage {
             .map(|s| format!("%{}%", escape_like_pattern(&s.to_lowercase())));
 
         let mut stmt = conn
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "SELECT {FLASHCARD_COLUMNS} FROM flashcards
                  WHERE (?1 IS NULL OR source_lang = ?1)
                    AND (?2 IS NULL
@@ -525,7 +538,7 @@ impl Storage for SqliteStorage {
         let limit_i64 = i64::try_from(limit).unwrap_or(50);
 
         let mut stmt = conn
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "SELECT {FLASHCARD_COLUMNS} FROM flashcards
                  WHERE srs_due <= ?1
                    AND (?2 IS NULL OR source_lang = ?2)
@@ -550,12 +563,11 @@ impl Storage for SqliteStorage {
 
     fn count_due_cards(&self, now: DateTime<Utc>) -> Result<u64, CoreError> {
         let conn = self.lock_conn()?;
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM flashcards WHERE srs_due <= ?1",
-                params![now.to_rfc3339()],
-                |row| row.get(0),
-            )
+        let mut stmt = conn
+            .prepare_cached("SELECT COUNT(*) FROM flashcards WHERE srs_due <= ?1")
+            .map_err(map_db_err)?;
+        let count: i64 = stmt
+            .query_row(params![now.to_rfc3339()], |row| row.get(0))
             .map_err(map_db_err)?;
 
         Ok(u64::try_from(count).unwrap_or(0))
@@ -632,25 +644,27 @@ impl Storage for SqliteStorage {
             .from_utc_datetime(&now.date_naive().and_hms_opt(0, 0, 0).unwrap_or_default())
             .to_rfc3339();
 
-        let (total_cards, due_now, new_cards, mastered_cards): (i64, i64, i64, i64) = conn
-            .query_row(
+        let mut card_stmt = conn
+            .prepare_cached(
                 "SELECT
                      COUNT(*),
                      COALESCE(SUM(CASE WHEN srs_due <= ?1 THEN 1 ELSE 0 END), 0),
                      COALESCE(SUM(CASE WHEN srs_state = 0 THEN 1 ELSE 0 END), 0),
                      COALESCE(SUM(CASE WHEN srs_state = 2 AND srs_stability >= 21.0 THEN 1 ELSE 0 END), 0)
                  FROM flashcards",
-                params![&now_rfc],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .map_err(map_db_err)?;
+        let (total_cards, due_now, new_cards, mastered_cards): (i64, i64, i64, i64) = card_stmt
+            .query_row(params![&now_rfc], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .map_err(map_db_err)?;
 
-        let reviewed_today: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM review_logs WHERE reviewed_at >= ?1",
-                params![&start_of_day],
-                |row| row.get(0),
-            )
+        let mut rev_stmt = conn
+            .prepare_cached("SELECT COUNT(*) FROM review_logs WHERE reviewed_at >= ?1")
+            .map_err(map_db_err)?;
+        let reviewed_today: i64 = rev_stmt
+            .query_row(params![&start_of_day], |row| row.get(0))
             .map_err(map_db_err)?;
 
         Ok(StudyStats {
@@ -664,12 +678,11 @@ impl Storage for SqliteStorage {
 
     fn load_settings(&self) -> Result<AppSettings, CoreError> {
         let conn = self.lock_conn()?;
-        let json: Option<String> = conn
-            .query_row(
-                "SELECT settings_json FROM app_settings WHERE key = ?1",
-                params![SETTINGS_KEY],
-                |row| row.get(0),
-            )
+        let mut stmt = conn
+            .prepare_cached("SELECT settings_json FROM app_settings WHERE key = ?1")
+            .map_err(map_db_err)?;
+        let json: Option<String> = stmt
+            .query_row(params![SETTINGS_KEY], |row| row.get(0))
             .optional()
             .map_err(map_db_err)?;
 
@@ -700,6 +713,228 @@ impl Storage for SqliteStorage {
         .map_err(map_db_err)?;
         Ok(())
     }
+
+    fn import_cards(
+        &self,
+        cards: &[Flashcard],
+        overwrite_existing: bool,
+    ) -> Result<ImportSummary, CoreError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(map_db_err)?;
+        let mut summary = ImportSummary {
+            total_in_file: u64::try_from(cards.len()).unwrap_or(0),
+            ..ImportSummary::default()
+        };
+
+        for card in cards {
+            match import_single_card(&tx, card, overwrite_existing)? {
+                ImportOutcome::Imported => summary.imported += 1,
+                ImportOutcome::Updated => summary.updated += 1,
+                ImportOutcome::Skipped => summary.skipped += 1,
+            }
+        }
+
+        tx.commit().map_err(map_db_err)?;
+        Ok(summary)
+    }
+
+    fn reset_all_data(&self) -> Result<(), CoreError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(map_db_err)?;
+        tx.execute_batch(
+            "DELETE FROM review_logs;
+             DELETE FROM flashcards;
+             DELETE FROM lookup_cache;
+             DELETE FROM lookup_history;
+             DELETE FROM followup_chats;",
+        )
+        .map_err(map_db_err)?;
+        tx.commit().map_err(map_db_err)?;
+        Ok(())
+    }
+}
+
+enum ImportOutcome {
+    Imported,
+    Updated,
+    Skipped,
+}
+
+fn import_single_card(
+    tx: &rusqlite::Transaction<'_>,
+    card: &Flashcard,
+    overwrite_existing: bool,
+) -> Result<ImportOutcome, CoreError> {
+    let phrase = card.phrase.trim();
+    if phrase.is_empty() {
+        return Err(CoreError::EmptySelection);
+    }
+    let normalized = normalize_phrase(phrase);
+    let existing_id: Option<String> = tx
+        .query_row(
+            "SELECT id FROM flashcards WHERE source_lang = ?1 AND normalized_phrase = ?2",
+            params![card.source_lang.as_str(), &normalized],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(map_db_err)?;
+
+    if let Some(target_id) = existing_id {
+        if !overwrite_existing {
+            return Ok(ImportOutcome::Skipped);
+        }
+        update_imported_card(tx, &target_id, card, phrase, &normalized)?;
+        return Ok(ImportOutcome::Updated);
+    }
+
+    insert_imported_card(tx, card, phrase, &normalized)?;
+    Ok(ImportOutcome::Imported)
+}
+
+fn update_imported_card(
+    tx: &rusqlite::Transaction<'_>,
+    target_id: &str,
+    card: &Flashcard,
+    phrase: &str,
+    normalized: &str,
+) -> Result<(), CoreError> {
+    let register = serialize_register(card.register)?;
+    let (example_source, example_translation) = match &card.example {
+        Some(ex) => (Some(ex.source.as_str()), Some(ex.translation.as_str())),
+        None => (None, None),
+    };
+    tx.execute(
+        "UPDATE flashcards
+         SET target_lang = ?1, phrase = ?2, normalized_phrase = ?3,
+             context_sentence = ?4, meaning = ?5, literal_translation = ?6,
+             register = ?7, notes = ?8, example_source = ?9, example_translation = ?10,
+             srs_due = ?11, srs_stability = ?12, srs_difficulty = ?13,
+             srs_elapsed_days = ?14, srs_scheduled_days = ?15, srs_reps = ?16,
+             srs_lapses = ?17, srs_state = ?18, srs_last_review = ?19, updated_at = ?20
+         WHERE id = ?21",
+        params![
+            card.target_lang.as_str(),
+            phrase,
+            normalized,
+            clean_opt(card.context_sentence.as_deref()),
+            card.meaning.trim(),
+            clean_opt(card.literal_translation.as_deref()),
+            &register,
+            clean_opt(card.notes.as_deref()),
+            example_source,
+            example_translation,
+            card.srs.due.to_rfc3339(),
+            card.srs.stability,
+            card.srs.difficulty,
+            card.srs.elapsed_days,
+            card.srs.scheduled_days,
+            card.srs.reps,
+            card.srs.lapses,
+            card.srs.state.as_i32(),
+            card.srs.last_review.map(|dt| dt.to_rfc3339()),
+            card.updated_at.to_rfc3339(),
+            target_id,
+        ],
+    )
+    .map_err(map_db_err)?;
+    Ok(())
+}
+
+fn insert_imported_card(
+    tx: &rusqlite::Transaction<'_>,
+    card: &Flashcard,
+    phrase: &str,
+    normalized: &str,
+) -> Result<(), CoreError> {
+    let id_in_use: Option<String> = tx
+        .query_row(
+            "SELECT id FROM flashcards WHERE id = ?1",
+            params![card.id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(map_db_err)?;
+    let insert_id = if id_in_use.is_some() {
+        CardId::new()
+    } else {
+        card.id
+    };
+    let register = serialize_register(card.register)?;
+    let (example_source, example_translation) = match &card.example {
+        Some(ex) => (Some(ex.source.as_str()), Some(ex.translation.as_str())),
+        None => (None, None),
+    };
+    tx.execute(
+        "INSERT INTO flashcards (
+             id, source_lang, target_lang, phrase, normalized_phrase, context_sentence,
+             meaning, literal_translation, register, notes, example_source, example_translation,
+             srs_due, srs_stability, srs_difficulty, srs_elapsed_days, srs_scheduled_days,
+             srs_reps, srs_lapses, srs_state, srs_last_review, created_at, updated_at
+         ) VALUES (
+             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+             ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23
+         )",
+        params![
+            insert_id.to_string(),
+            card.source_lang.as_str(),
+            card.target_lang.as_str(),
+            phrase,
+            normalized,
+            clean_opt(card.context_sentence.as_deref()),
+            card.meaning.trim(),
+            clean_opt(card.literal_translation.as_deref()),
+            &register,
+            clean_opt(card.notes.as_deref()),
+            example_source,
+            example_translation,
+            card.srs.due.to_rfc3339(),
+            card.srs.stability,
+            card.srs.difficulty,
+            card.srs.elapsed_days,
+            card.srs.scheduled_days,
+            card.srs.reps,
+            card.srs.lapses,
+            card.srs.state.as_i32(),
+            card.srs.last_review.map(|dt| dt.to_rfc3339()),
+            card.created_at.to_rfc3339(),
+            card.updated_at.to_rfc3339(),
+        ],
+    )
+    .map_err(map_db_err)?;
+    Ok(())
+}
+
+fn prune_lookup_tables(
+    tx: &rusqlite::Transaction<'_>,
+    max_cache_rows: usize,
+    max_history_rows: usize,
+) -> Result<(), CoreError> {
+    let cache_limit = i64::try_from(max_cache_rows).unwrap_or(2_000);
+    let history_limit = i64::try_from(max_history_rows).unwrap_or(1_000);
+
+    tx.execute(
+        "DELETE FROM lookup_cache
+         WHERE rowid IN (
+             SELECT rowid FROM lookup_cache
+             ORDER BY updated_at DESC, rowid DESC
+             LIMIT -1 OFFSET ?1
+         )",
+        params![cache_limit],
+    )
+    .map_err(map_db_err)?;
+
+    tx.execute(
+        "DELETE FROM lookup_history
+         WHERE id IN (
+             SELECT id FROM lookup_history
+             ORDER BY created_at DESC, id DESC
+             LIMIT -1 OFFSET ?1
+         )",
+        params![history_limit],
+    )
+    .map_err(map_db_err)?;
+
+    Ok(())
 }
 
 const FLASHCARD_COLUMNS: &str = "
@@ -1204,5 +1439,170 @@ mod tests {
         storage.save_followup_chat(&chat).expect("re-insert");
         storage.clear_followup_chats().expect("clear chats");
         assert_eq!(storage.list_followup_chats(10).expect("cleared").len(), 0);
+    }
+
+    #[test]
+    fn json_backup_export_and_restore_preserves_fsrs_state_and_handles_duplicates() {
+        let storage = SqliteStorage::open_in_memory().expect("in-memory DB");
+        let scheduler = FsrsScheduler::new();
+        let t0 = DateTime::parse_from_rfc3339("2026-12-01T09:00:00Z")
+            .expect("t0")
+            .with_timezone(&Utc);
+
+        let card =
+            Flashcard::from_draft(sample_draft("Poser un lapin", LanguageCode::french()), t0)
+                .expect("draft");
+        storage.insert_card(&card).expect("insert");
+        let outcome = scheduler.schedule(card.id, &card.srs, ReviewRating::Good, t0);
+        storage
+            .record_review(card.id, &outcome.next_srs, &outcome.review_record, t0)
+            .expect("review");
+        let original = storage
+            .get_card(card.id)
+            .expect("get")
+            .expect("card exists");
+
+        // Export JSON backup, wipe database completely, then restore and assert exact SRS fidelity.
+        let backup_json = export::export_json(&storage, t0).expect("export");
+        storage.reset_all_data().expect("reset");
+        assert_eq!(storage.list_cards(None, None).expect("empty").len(), 0);
+
+        let parsed = export::parse_import_json(&backup_json).expect("parse backup");
+        let summary = storage
+            .import_cards(&parsed.cards, false)
+            .expect("restore cards");
+        assert_eq!(summary.imported, 1);
+        assert_eq!(summary.updated, 0);
+        assert_eq!(summary.skipped, 0);
+
+        let restored = storage
+            .get_card(original.id)
+            .expect("get restored")
+            .expect("restored exists");
+        assert_eq!(restored.phrase, original.phrase);
+        assert_eq!(restored.meaning, original.meaning);
+        assert_eq!(restored.srs, original.srs);
+
+        // Re-importing with overwrite=false skips duplicates.
+        let skipped = storage
+            .import_cards(&parsed.cards, false)
+            .expect("skip duplicates");
+        assert_eq!(skipped.skipped, 1);
+        assert_eq!(skipped.imported, 0);
+
+        // Re-importing with overwrite=true updates existing card preserving ID.
+        let mut modified = parsed.cards;
+        modified[0].meaning = "Updated meaning".to_owned();
+        let updated = storage
+            .import_cards(&modified, true)
+            .expect("overwrite duplicate");
+        assert_eq!(updated.updated, 1);
+        assert_eq!(
+            storage
+                .get_card(original.id)
+                .expect("get updated")
+                .expect("exists")
+                .meaning,
+            "Updated meaning"
+        );
+    }
+
+    #[test]
+    fn prune_lookup_tables_caps_cache_and_history_to_newest_rows() {
+        let storage = SqliteStorage::open_in_memory().expect("in-memory DB");
+        let fr = LanguageCode::french();
+        let en = LanguageCode::english();
+        let exp = sample_explanation();
+        let base = DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z")
+            .expect("base")
+            .with_timezone(&Utc);
+
+        for i in 0..5 {
+            let phrase = format!("phrase-{i}");
+            storage
+                .put_cached_explanation(&NewLookupRecord {
+                    phrase: &phrase,
+                    normalized_phrase: &phrase,
+                    source_lang: &fr,
+                    target_lang: &en,
+                    context: None,
+                    explanation: &exp,
+                    now: base + Duration::seconds(i),
+                })
+                .expect("insert lookup");
+        }
+
+        let mut conn = storage.lock_conn().expect("lock");
+        let tx = conn.transaction().expect("tx");
+        prune_lookup_tables(&tx, 2, 3).expect("prune");
+        tx.commit().expect("commit");
+        drop(conn);
+
+        assert!(
+            storage
+                .get_cached_explanation("phrase-0", &fr, &en)
+                .expect("check 0")
+                .is_none()
+        );
+        assert!(
+            storage
+                .get_cached_explanation("phrase-4", &fr, &en)
+                .expect("check 4")
+                .is_some()
+        );
+        let history = storage.list_history(10).expect("history");
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].phrase, "phrase-4");
+        assert_eq!(history[2].phrase, "phrase-2");
+    }
+
+    #[test]
+    fn parse_import_json_rejects_bad_schema_and_empty_fields() {
+        assert!(export::parse_import_json("not json").is_err());
+        assert!(
+            export::parse_import_json(
+                r#"{"exported_at":"2026-12-01T00:00:00Z","schema_version":99,"cards":[]}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn reset_all_data_clears_user_content_and_preserves_settings() {
+        let storage = SqliteStorage::open_in_memory().expect("in-memory DB");
+        let custom = AppSettings {
+            hotkey: "Alt+Shift+Z".to_owned(),
+            ..AppSettings::default()
+        };
+        storage.save_settings(&custom).expect("save settings");
+
+        let now = Utc::now();
+        let card =
+            Flashcard::from_draft(sample_draft("Ça va", LanguageCode::french()), now).expect("c");
+        storage.insert_card(&card).expect("insert card");
+        let fr = LanguageCode::french();
+        let en = LanguageCode::english();
+        storage
+            .put_cached_explanation(&NewLookupRecord {
+                phrase: "Ça va",
+                normalized_phrase: "ça va",
+                source_lang: &fr,
+                target_lang: &en,
+                context: None,
+                explanation: &sample_explanation(),
+                now,
+            })
+            .expect("seed cache");
+
+        storage.reset_all_data().expect("reset");
+        assert_eq!(storage.list_cards(None, None).expect("cards").len(), 0);
+        assert_eq!(storage.list_history(10).expect("history").len(), 0);
+        assert_eq!(
+            storage
+                .get_cached_explanation("ça va", &fr, &en)
+                .expect("cache"),
+            None
+        );
+        assert_eq!(storage.load_settings().expect("settings"), custom);
     }
 }

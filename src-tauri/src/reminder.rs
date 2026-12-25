@@ -20,7 +20,7 @@ pub fn spawn_daily_reminder_loop<R: Runtime>(app: AppHandle<R>) {
             let Some(state) = app.try_state::<AppState>() else {
                 continue;
             };
-            let Ok(settings) = state.storage.load_settings() else {
+            let Ok(settings) = state.get_settings() else {
                 continue;
             };
             if !settings.daily_reminder_enabled {
@@ -51,7 +51,7 @@ pub fn spawn_daily_reminder_loop<R: Runtime>(app: AppHandle<R>) {
             if let Err(err) = app
                 .notification()
                 .builder()
-                .title("Clair — Time to Review")
+                .title("Clair: Time to Review")
                 .body(body)
                 .show()
             {
