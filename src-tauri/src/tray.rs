@@ -106,14 +106,11 @@ fn build_tray_menu(
     let (lookup_hotkey, ocr_hotkey) = app
         .try_state::<AppState>()
         .and_then(|state| state.get_settings().ok())
-        .map_or_else(
-            || (None, None),
-            |s| {
-                let lookup = (!s.hotkey.trim().is_empty()).then_some(s.hotkey);
-                let ocr = (!s.ocr_hotkey.trim().is_empty()).then_some(s.ocr_hotkey);
-                (lookup, ocr)
-            },
-        );
+        .map_or((None, None), |s| {
+            let lookup = (!s.hotkey.trim().is_empty()).then_some(s.hotkey);
+            let ocr = (!s.ocr_hotkey.trim().is_empty()).then_some(s.ocr_hotkey);
+            (lookup, ocr)
+        });
     let lookup_label = lookup_hotkey.map_or_else(
         || "Explain Highlighted Text".to_owned(),
         |k| format!("Explain Highlighted Text ({k})"),
