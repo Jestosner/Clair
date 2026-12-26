@@ -6,12 +6,12 @@ mod migrations;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use clair_core::{
     AppSettings, CardId, CardState, CoreError, ExampleSentence, Explanation, Flashcard,
     FollowUpMessage, ImportSummary, LanguageCode, LookupHistoryEntry, NewLookupRecord, Register,
     ReviewRecord, SavedFollowUpChat, SrsState, Storage, StudyStats, UpdateFlashcard,
-    normalize_phrase,
+    normalize_phrase, normalize_tags,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -342,6 +342,7 @@ impl Storage for SqliteStorage {
         }
 
         let register = serialize_register(card.register)?;
+        let tags_json = serialize_tags(&card.tags)?;
         let (example_source, example_translation) = match &card.example {
             Some(ex) => (Some(ex.source.as_str()), Some(ex.translation.as_str())),
             None => (None, None),
@@ -352,12 +353,12 @@ impl Storage for SqliteStorage {
                  id, source_lang, target_lang, phrase, normalized_phrase, context_sentence,
                  meaning, literal_translation, register, notes, example_source, example_translation,
                  srs_due, srs_stability, srs_difficulty, srs_elapsed_days, srs_scheduled_days,
-                 srs_reps, srs_lapses, srs_state, srs_last_review, created_at, updated_at
+                 srs_reps, srs_lapses, srs_state, srs_last_review, created_at, updated_at, tags_json
              ) VALUES (
                  ?1, ?2, ?3, ?4, ?5, ?6,
                  ?7, ?8, ?9, ?10, ?11, ?12,
                  ?13, ?14, ?15, ?16, ?17,
-                 ?18, ?19, ?20, ?21, ?22, ?23
+                 ?18, ?19, ?20, ?21, ?22, ?23, ?24
              )",
             params![
                 card.id.to_string(),
@@ -383,6 +384,7 @@ impl Storage for SqliteStorage {
                 card.srs.last_review.map(|dt| dt.to_rfc3339()),
                 card.created_at.to_rfc3339(),
                 card.updated_at.to_rfc3339(),
+                &tags_json,
             ],
         )
         .map_err(map_db_err)?;
@@ -402,6 +404,7 @@ impl Storage for SqliteStorage {
 
         let normalized = normalize_phrase(trimmed_phrase);
         let register = serialize_register(update.register)?;
+        let tags_json = serialize_tags(&update.tags)?;
         let (example_source, example_translation) = match &update.example {
             Some(ex) => (Some(ex.source.as_str()), Some(ex.translation.as_str())),
             None => (None, None),
@@ -453,8 +456,9 @@ impl Storage for SqliteStorage {
                  notes = ?7,
                  example_source = ?8,
                  example_translation = ?9,
-                 updated_at = ?10
-             WHERE id = ?11",
+                 tags_json = ?10,
+                 updated_at = ?11
+             WHERE id = ?12",
             params![
                 trimmed_phrase,
                 &normalized,
@@ -465,6 +469,7 @@ impl Storage for SqliteStorage {
                 notes,
                 example_source,
                 example_translation,
+                &tags_json,
                 now.to_rfc3339(),
                 &id_str,
             ],
@@ -495,6 +500,7 @@ impl Storage for SqliteStorage {
         &self,
         source_lang: Option<&LanguageCode>,
         search_query: Option<&str>,
+        tag: Option<&str>,
     ) -> Result<Vec<Flashcard>, CoreError> {
         let conn = self.lock_conn()?;
         let lang_filter = source_lang.map(LanguageCode::as_str);
@@ -502,6 +508,7 @@ impl Storage for SqliteStorage {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| format!("%{}%", escape_like_pattern(&s.to_lowercase())));
+        let tag_filter = normalize_tag_filter(tag);
 
         let mut stmt = conn
             .prepare_cached(&format!(
@@ -511,13 +518,20 @@ impl Storage for SqliteStorage {
                         OR normalized_phrase LIKE ?2 ESCAPE '\\'
                         OR lower(phrase) LIKE ?2 ESCAPE '\\'
                         OR lower(meaning) LIKE ?2 ESCAPE '\\'
-                        OR lower(COALESCE(notes, '')) LIKE ?2 ESCAPE '\\')
+                        OR lower(COALESCE(notes, '')) LIKE ?2 ESCAPE '\\'
+                        OR lower(tags_json) LIKE ?2 ESCAPE '\\')
+                   AND (?3 IS NULL OR EXISTS (
+                        SELECT 1 FROM json_each(flashcards.tags_json) WHERE value = ?3
+                   ))
                  ORDER BY created_at DESC"
             ))
             .map_err(map_db_err)?;
 
         let rows = stmt
-            .query_map(params![lang_filter, search_pattern], row_to_flashcard)
+            .query_map(
+                params![lang_filter, search_pattern, tag_filter],
+                row_to_flashcard,
+            )
             .map_err(map_db_err)?;
 
         let mut cards = Vec::new();
@@ -531,10 +545,12 @@ impl Storage for SqliteStorage {
         &self,
         now: DateTime<Utc>,
         source_lang: Option<&LanguageCode>,
+        tag: Option<&str>,
         limit: usize,
     ) -> Result<Vec<Flashcard>, CoreError> {
         let conn = self.lock_conn()?;
         let lang_filter = source_lang.map(LanguageCode::as_str);
+        let tag_filter = normalize_tag_filter(tag);
         let limit_i64 = i64::try_from(limit).unwrap_or(50);
 
         let mut stmt = conn
@@ -542,14 +558,17 @@ impl Storage for SqliteStorage {
                 "SELECT {FLASHCARD_COLUMNS} FROM flashcards
                  WHERE srs_due <= ?1
                    AND (?2 IS NULL OR source_lang = ?2)
+                   AND (?3 IS NULL OR EXISTS (
+                        SELECT 1 FROM json_each(flashcards.tags_json) WHERE value = ?3
+                   ))
                  ORDER BY srs_due ASC
-                 LIMIT ?3"
+                 LIMIT ?4"
             ))
             .map_err(map_db_err)?;
 
         let rows = stmt
             .query_map(
-                params![now.to_rfc3339(), lang_filter, limit_i64],
+                params![now.to_rfc3339(), lang_filter, tag_filter, limit_i64],
                 row_to_flashcard,
             )
             .map_err(map_db_err)?;
@@ -559,6 +578,28 @@ impl Storage for SqliteStorage {
             cards.push(row.map_err(map_db_err)??);
         }
         Ok(cards)
+    }
+
+    fn list_tags(&self) -> Result<Vec<String>, CoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT DISTINCT value
+                 FROM flashcards, json_each(flashcards.tags_json)
+                 WHERE value != ''
+                 ORDER BY value ASC",
+            )
+            .map_err(map_db_err)?;
+
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(map_db_err)?;
+
+        let mut tags = Vec::new();
+        for row in rows {
+            tags.push(row.map_err(map_db_err)?);
+        }
+        Ok(tags)
     }
 
     fn count_due_cards(&self, now: DateTime<Utc>) -> Result<u64, CoreError> {
@@ -667,12 +708,30 @@ impl Storage for SqliteStorage {
             .query_row(params![&start_of_day], |row| row.get(0))
             .map_err(map_db_err)?;
 
+        let mut days_stmt = conn
+            .prepare_cached(
+                "SELECT DISTINCT substr(reviewed_at, 1, 10)
+                 FROM review_logs
+                 ORDER BY 1 DESC
+                 LIMIT 366",
+            )
+            .map_err(map_db_err)?;
+        let day_rows = days_stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(map_db_err)?;
+        let mut review_days = Vec::new();
+        for row in day_rows {
+            review_days.push(row.map_err(map_db_err)?);
+        }
+        let streak_days = compute_streak_days(&review_days, now.date_naive());
+
         Ok(StudyStats {
             total_cards: u64::try_from(total_cards).unwrap_or(0),
             due_now: u64::try_from(due_now).unwrap_or(0),
             reviewed_today: u64::try_from(reviewed_today).unwrap_or(0),
             new_cards: u64::try_from(new_cards).unwrap_or(0),
             mastered_cards: u64::try_from(mastered_cards).unwrap_or(0),
+            streak_days,
         })
     }
 
@@ -799,6 +858,7 @@ fn update_imported_card(
     normalized: &str,
 ) -> Result<(), CoreError> {
     let register = serialize_register(card.register)?;
+    let tags_json = serialize_tags(&card.tags)?;
     let (example_source, example_translation) = match &card.example {
         Some(ex) => (Some(ex.source.as_str()), Some(ex.translation.as_str())),
         None => (None, None),
@@ -810,8 +870,9 @@ fn update_imported_card(
              register = ?7, notes = ?8, example_source = ?9, example_translation = ?10,
              srs_due = ?11, srs_stability = ?12, srs_difficulty = ?13,
              srs_elapsed_days = ?14, srs_scheduled_days = ?15, srs_reps = ?16,
-             srs_lapses = ?17, srs_state = ?18, srs_last_review = ?19, updated_at = ?20
-         WHERE id = ?21",
+             srs_lapses = ?17, srs_state = ?18, srs_last_review = ?19, updated_at = ?20,
+             tags_json = ?21
+         WHERE id = ?22",
         params![
             card.target_lang.as_str(),
             phrase,
@@ -833,6 +894,7 @@ fn update_imported_card(
             card.srs.state.as_i32(),
             card.srs.last_review.map(|dt| dt.to_rfc3339()),
             card.updated_at.to_rfc3339(),
+            &tags_json,
             target_id,
         ],
     )
@@ -860,6 +922,7 @@ fn insert_imported_card(
         card.id
     };
     let register = serialize_register(card.register)?;
+    let tags_json = serialize_tags(&card.tags)?;
     let (example_source, example_translation) = match &card.example {
         Some(ex) => (Some(ex.source.as_str()), Some(ex.translation.as_str())),
         None => (None, None),
@@ -869,10 +932,10 @@ fn insert_imported_card(
              id, source_lang, target_lang, phrase, normalized_phrase, context_sentence,
              meaning, literal_translation, register, notes, example_source, example_translation,
              srs_due, srs_stability, srs_difficulty, srs_elapsed_days, srs_scheduled_days,
-             srs_reps, srs_lapses, srs_state, srs_last_review, created_at, updated_at
+             srs_reps, srs_lapses, srs_state, srs_last_review, created_at, updated_at, tags_json
          ) VALUES (
              ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-             ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23
+             ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24
          )",
         params![
             insert_id.to_string(),
@@ -898,6 +961,7 @@ fn insert_imported_card(
             card.srs.last_review.map(|dt| dt.to_rfc3339()),
             card.created_at.to_rfc3339(),
             card.updated_at.to_rfc3339(),
+            &tags_json,
         ],
     )
     .map_err(map_db_err)?;
@@ -941,7 +1005,7 @@ const FLASHCARD_COLUMNS: &str = "
     id, source_lang, target_lang, phrase, normalized_phrase, context_sentence,
     meaning, literal_translation, register, notes, example_source, example_translation,
     srs_due, srs_stability, srs_difficulty, srs_elapsed_days, srs_scheduled_days,
-    srs_reps, srs_lapses, srs_state, srs_last_review, created_at, updated_at
+    srs_reps, srs_lapses, srs_state, srs_last_review, created_at, updated_at, tags_json
 ";
 
 fn row_to_flashcard(row: &Row<'_>) -> rusqlite::Result<Result<Flashcard, CoreError>> {
@@ -968,12 +1032,14 @@ fn row_to_flashcard(row: &Row<'_>) -> rusqlite::Result<Result<Flashcard, CoreErr
     let srs_last_review_str: Option<String> = row.get(20)?;
     let created_at_str: String = row.get(21)?;
     let updated_at_str: String = row.get(22)?;
+    let tags_json: String = row.get(23)?;
 
     let parsed = (|| -> Result<Flashcard, CoreError> {
         let id = CardId::parse(&id_str)?;
         let source_lang = LanguageCode::new(&source_lang_str)?;
         let target_lang = LanguageCode::new(&target_lang_str)?;
         let register = deserialize_register(&register_str)?;
+        let tags = deserialize_tags(&tags_json)?;
         let state = CardState::from_i32(srs_state_i32).ok_or_else(|| {
             CoreError::Storage(format!("unknown card state integer: {srs_state_i32}"))
         })?;
@@ -996,6 +1062,7 @@ fn row_to_flashcard(row: &Row<'_>) -> rusqlite::Result<Result<Flashcard, CoreErr
             literal_translation,
             register,
             notes,
+            tags,
             example,
             srs: SrsState {
                 due: parse_utc(&srs_due_str)?,
@@ -1098,6 +1165,54 @@ fn deserialize_register(raw: &str) -> Result<Register, CoreError> {
         .map_err(|err| CoreError::Storage(format!("unknown register '{raw}': {err}")))
 }
 
+fn serialize_tags(raw: &[String]) -> Result<String, CoreError> {
+    serde_json::to_string(&normalize_tags(raw))
+        .map_err(|err| CoreError::Storage(format!("failed to serialize tags: {err}")))
+}
+
+fn deserialize_tags(raw: &str) -> Result<Vec<String>, CoreError> {
+    let parsed: Vec<String> = serde_json::from_str(raw)
+        .map_err(|err| CoreError::Storage(format!("corrupt tags JSON in SQLite: {err}")))?;
+    Ok(normalize_tags(&parsed))
+}
+
+fn normalize_tag_filter(tag: Option<&str>) -> Option<String> {
+    tag.and_then(|raw| normalize_tags(&[raw.to_owned()]).into_iter().next())
+}
+
+fn compute_streak_days(dates_desc: &[String], today: NaiveDate) -> u64 {
+    let mut parsed_desc: Vec<NaiveDate> = dates_desc
+        .iter()
+        .filter_map(|raw| NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok())
+        .filter(|&date| date <= today)
+        .collect();
+    parsed_desc.dedup();
+
+    let Some(&latest) = parsed_desc.first() else {
+        return 0;
+    };
+    let yesterday = today.pred_opt();
+    let mut expected = if latest == today || Some(latest) == yesterday {
+        latest
+    } else {
+        return 0;
+    };
+
+    let mut streak = 0u64;
+    for day in parsed_desc {
+        if day == expected {
+            streak += 1;
+            let Some(prev) = expected.pred_opt() else {
+                break;
+            };
+            expected = prev;
+        } else if day < expected {
+            break;
+        }
+    }
+    streak
+}
+
 fn clean_opt(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|s| !s.is_empty())
 }
@@ -1160,6 +1275,7 @@ mod tests {
             literal_translation: Some("To put down a rabbit".to_owned()),
             register: Register::Casual,
             notes: Some("Very common in spoken French".to_owned()),
+            tags: vec![],
             example: Some(ExampleSentence {
                 source: "Il m'a posé un lapin.".to_owned(),
                 translation: "He stood me up.".to_owned(),
@@ -1306,14 +1422,14 @@ mod tests {
 
         // Unicode uppercase French accent search matches normalized_phrase cleanly.
         let accented = storage
-            .list_cards(None, Some("ÉCOLE"))
+            .list_cards(None, Some("ÉCOLE"), None)
             .expect("accented search");
         assert_eq!(accented.len(), 1);
         assert_eq!(accented[0].id, card.id);
 
         // Literal LIKE wildcards (`%`, `_`) must NOT match unrelated cards.
         let wildcard = storage
-            .list_cards(None, Some("100%"))
+            .list_cards(None, Some("100%"), None)
             .expect("wildcard search");
         assert_eq!(wildcard.len(), 0);
 
@@ -1328,6 +1444,7 @@ mod tests {
                     literal_translation: Some("   ".to_owned()),
                     register: Register::Neutral,
                     notes: Some(String::new()),
+                    tags: vec!["School".to_owned()],
                     example: None,
                 },
                 now,
@@ -1338,6 +1455,7 @@ mod tests {
         assert_eq!(updated.context_sentence, None);
         assert_eq!(updated.literal_translation, None);
         assert_eq!(updated.notes, None);
+        assert_eq!(updated.tags, vec!["school"]);
     }
 
     #[test]
@@ -1465,7 +1583,10 @@ mod tests {
         // Export JSON backup, wipe database completely, then restore and assert exact SRS fidelity.
         let backup_json = export::export_json(&storage, t0).expect("export");
         storage.reset_all_data().expect("reset");
-        assert_eq!(storage.list_cards(None, None).expect("empty").len(), 0);
+        assert_eq!(
+            storage.list_cards(None, None, None).expect("empty").len(),
+            0
+        );
 
         let parsed = export::parse_import_json(&backup_json).expect("parse backup");
         let summary = storage
@@ -1595,7 +1716,10 @@ mod tests {
             .expect("seed cache");
 
         storage.reset_all_data().expect("reset");
-        assert_eq!(storage.list_cards(None, None).expect("cards").len(), 0);
+        assert_eq!(
+            storage.list_cards(None, None, None).expect("cards").len(),
+            0
+        );
         assert_eq!(storage.list_history(10).expect("history").len(), 0);
         assert_eq!(
             storage
@@ -1604,5 +1728,205 @@ mod tests {
             None
         );
         assert_eq!(storage.load_settings().expect("settings"), custom);
+    }
+
+    #[test]
+    fn tags_filter_search_list_export_and_legacy_backup_restore() {
+        let storage = SqliteStorage::open_in_memory().expect("in-memory DB");
+        let t0 = DateTime::parse_from_rfc3339("2026-12-20T10:00:00Z")
+            .expect("t0")
+            .with_timezone(&Utc);
+
+        let mut d1 = sample_draft("Ça gaze", LanguageCode::french());
+        d1.tags = vec!["#Slang".to_owned(), "Street Talk".to_owned()];
+        let c1 = Flashcard::from_draft(d1, t0).expect("c1");
+        storage.insert_card(&c1).expect("insert c1");
+
+        let mut d2 = sample_draft("Le bilan", LanguageCode::french());
+        d2.tags = vec!["work".to_owned(), "slang".to_owned()];
+        let c2 = Flashcard::from_draft(d2, t0 + Duration::seconds(1)).expect("c2");
+        storage.insert_card(&c2).expect("insert c2");
+
+        assert_eq!(
+            storage.list_tags().expect("list tags"),
+            vec!["slang", "street-talk", "work"]
+        );
+
+        let work_cards = storage
+            .list_cards(None, None, Some("  #WORK "))
+            .expect("filter work");
+        assert_eq!(work_cards.len(), 1);
+        assert_eq!(work_cards[0].id, c2.id);
+
+        let searched = storage
+            .list_cards(None, Some("street-talk"), None)
+            .expect("search tag");
+        assert_eq!(searched.len(), 1);
+        assert_eq!(searched[0].id, c1.id);
+
+        let due_slang = storage
+            .list_due_cards(t0 + Duration::seconds(5), None, Some("slang"), 10)
+            .expect("due slang");
+        assert_eq!(due_slang.len(), 2);
+
+        let due_work = storage
+            .list_due_cards(t0 + Duration::seconds(5), None, Some("work"), 10)
+            .expect("due work");
+        assert_eq!(due_work.len(), 1);
+        assert_eq!(due_work[0].id, c2.id);
+
+        let csv = export::export_anki_csv(&storage).expect("anki csv");
+        assert!(csv.contains("clair lang::fr register::casual slang street-talk"));
+        assert!(csv.contains("clair lang::fr register::casual work slang"));
+
+        // Backup round-trip keeps tags intact.
+        let backup = export::export_json(&storage, t0).expect("export json");
+        storage.reset_all_data().expect("reset");
+        let parsed = export::parse_import_json(&backup).expect("parse backup");
+        storage.import_cards(&parsed.cards, false).expect("import");
+        assert_eq!(
+            storage.get_card(c1.id).expect("get").expect("exists").tags,
+            vec!["slang", "street-talk"]
+        );
+
+        // Legacy v1.1.x backup JSON without a `tags` field still restores with empty tags.
+        let legacy_json = r#"{
+            "exported_at": "2026-12-01T00:00:00Z",
+            "schema_version": 1,
+            "cards": [{
+                "id": "11111111-1111-4111-8111-111111111111",
+                "source_lang": "fr",
+                "target_lang": "en",
+                "phrase": "Tout à fait",
+                "normalized_phrase": "tout à fait",
+                "context_sentence": null,
+                "meaning": "Exactly",
+                "literal_translation": null,
+                "register": "neutral",
+                "notes": null,
+                "example": null,
+                "srs": {
+                    "due": "2026-12-01T00:00:00Z",
+                    "stability": 0.0,
+                    "difficulty": 0.0,
+                    "elapsed_days": 0,
+                    "scheduled_days": 0,
+                    "reps": 0,
+                    "lapses": 0,
+                    "state": "new",
+                    "last_review": null
+                },
+                "created_at": "2026-12-01T00:00:00Z",
+                "updated_at": "2026-12-01T00:00:00Z"
+            }]
+        }"#;
+        let legacy_parsed = export::parse_import_json(legacy_json).expect("legacy parse");
+        let summary = storage
+            .import_cards(&legacy_parsed.cards, false)
+            .expect("legacy import");
+        assert_eq!(summary.imported, 1);
+        let legacy_id = CardId::parse("11111111-1111-4111-8111-111111111111").expect("id");
+        assert_eq!(
+            storage
+                .get_card(legacy_id)
+                .expect("get legacy")
+                .expect("exists")
+                .tags,
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn migration_v4_upgrades_v3_flashcards_with_empty_tags() {
+        let mut conn = Connection::open_in_memory().expect("conn");
+        conn.execute_batch(include_str!("../migrations/001_init.sql"))
+            .expect("v1");
+        conn.execute_batch(include_str!("../migrations/002_followup_chats.sql"))
+            .expect("v2");
+        conn.execute_batch(include_str!("../migrations/003_cache_indexes.sql"))
+            .expect("v3");
+        conn.pragma_update(None, "user_version", 3).expect("ver 3");
+
+        let id = CardId::new();
+        conn.execute(
+            "INSERT INTO flashcards (
+                 id, source_lang, target_lang, phrase, normalized_phrase, meaning, register,
+                 srs_due, srs_stability, srs_difficulty, srs_elapsed_days, srs_scheduled_days,
+                 srs_reps, srs_lapses, srs_state, created_at, updated_at
+             ) VALUES (?1, 'fr', 'en', 'Bof', 'bof', 'Meh', 'casual',
+                       '2026-12-01T00:00:00Z', 0.0, 0.0, 0, 0, 0, 0, 0,
+                       '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+            params![id.to_string()],
+        )
+        .expect("insert v3 card");
+
+        migrations::run_migrations(&mut conn).expect("migrate v4");
+        let storage = SqliteStorage {
+            conn: Mutex::new(conn),
+        };
+        let upgraded = storage
+            .get_card(id)
+            .expect("read upgraded")
+            .expect("exists");
+        assert_eq!(upgraded.phrase, "Bof");
+        assert_eq!(upgraded.tags, Vec::<String>::new());
+    }
+
+    #[test]
+    fn compute_streak_days_handles_consecutive_yesterday_and_gaps() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 26).expect("today");
+
+        assert_eq!(compute_streak_days(&[], today), 0);
+
+        let ending_today = vec![
+            "2026-12-26".to_owned(),
+            "2026-12-25".to_owned(),
+            "2026-12-24".to_owned(),
+            "2026-12-22".to_owned(),
+        ];
+        assert_eq!(compute_streak_days(&ending_today, today), 3);
+
+        let ending_yesterday = vec!["2026-12-25".to_owned(), "2026-12-24".to_owned()];
+        assert_eq!(compute_streak_days(&ending_yesterday, today), 2);
+
+        let stale = vec!["2026-12-24".to_owned(), "2026-12-23".to_owned()];
+        assert_eq!(compute_streak_days(&stale, today), 0);
+
+        let with_future_and_dupe = vec![
+            "2026-12-27".to_owned(),
+            "2026-12-26".to_owned(),
+            "2026-12-26".to_owned(),
+            "2026-12-25".to_owned(),
+        ];
+        assert_eq!(compute_streak_days(&with_future_and_dupe, today), 2);
+
+        // End-to-end through study_stats() with real review_logs rows.
+        let storage = SqliteStorage::open_in_memory().expect("db");
+        let scheduler = FsrsScheduler::new();
+        let day0 = DateTime::parse_from_rfc3339("2026-12-24T12:00:00Z")
+            .expect("d0")
+            .with_timezone(&Utc);
+        let card = Flashcard::from_draft(sample_draft("Coucou", LanguageCode::french()), day0)
+            .expect("card");
+        storage.insert_card(&card).expect("insert");
+        for offset in [0_i64, 1, 2] {
+            let at = day0 + Duration::days(offset);
+            let outcome = scheduler.schedule(card.id, &card.srs, ReviewRating::Good, at);
+            storage
+                .record_review(card.id, &outcome.next_srs, &outcome.review_record, at)
+                .expect("review");
+        }
+        let stats = storage
+            .study_stats(day0 + Duration::days(2))
+            .expect("stats");
+        assert_eq!(stats.streak_days, 3);
+        let next_day_stats = storage
+            .study_stats(day0 + Duration::days(3))
+            .expect("stats next day");
+        assert_eq!(next_day_stats.streak_days, 3);
+        let broken_stats = storage
+            .study_stats(day0 + Duration::days(4))
+            .expect("stats broken");
+        assert_eq!(broken_stats.streak_days, 0);
     }
 }

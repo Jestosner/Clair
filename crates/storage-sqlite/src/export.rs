@@ -1,14 +1,14 @@
 use std::fmt::Write as _;
 
 use chrono::{DateTime, Utc};
-use clair_core::{CoreError, ExportBundle, Flashcard, Storage};
+use clair_core::{CoreError, ExportBundle, Flashcard, Storage, normalize_tags};
 
 /// Safety guardrail capping the maximum number of flashcards imported from one JSON bundle.
 pub const MAX_IMPORT_CARDS: usize = 50_000;
 
 /// Exports every saved flashcard as a formatted JSON backup bundle.
 pub fn export_json(storage: &dyn Storage, now: DateTime<Utc>) -> Result<String, CoreError> {
-    let cards = storage.list_cards(None, None)?;
+    let cards = storage.list_cards(None, None, None)?;
     let bundle = ExportBundle {
         exported_at: now,
         schema_version: 1,
@@ -61,7 +61,7 @@ pub fn parse_import_json(raw: &str) -> Result<ExportBundle, CoreError> {
 ///
 /// Columns: `Front,Back,Literal,Context,Example,Tags`
 pub fn export_anki_csv(storage: &dyn Storage) -> Result<String, CoreError> {
-    let cards = storage.list_cards(None, None)?;
+    let cards = storage.list_cards(None, None, None)?;
     let mut csv = String::from("Front,Back,Literal,Context,Example,Tags\n");
 
     for card in &cards {
@@ -82,10 +82,17 @@ fn write_card_row(out: &mut String, card: &Flashcard) {
         .unwrap_or_else(|_| "neutral".to_owned())
         .trim_matches('"')
         .to_owned();
-    let tags = format!(
-        "clair lang::{} register::{}",
-        card.source_lang, register_tag
-    );
+    let mut all_tags = vec![
+        "clair".to_owned(),
+        format!("lang::{}", card.source_lang),
+        format!("register::{register_tag}"),
+    ];
+    for tag in normalize_tags(&card.tags) {
+        if !all_tags.contains(&tag) {
+            all_tags.push(tag);
+        }
+    }
+    let tags = all_tags.join(" ");
 
     let back = match &card.notes {
         Some(notes) if !notes.is_empty() => format!("{}\n\nNotes: {}", card.meaning, notes),

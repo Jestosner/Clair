@@ -12,9 +12,23 @@ use clair_ocr::LocalOcrService;
 use clair_platform_win::CapturedMonitor;
 use reqwest::Client;
 use serde::Serialize;
+use tauri_plugin_global_shortcut::Shortcut;
 
 use crate::error::CommandError;
 use crate::updater::UpdateStatus;
+
+/// Which global hotkey triggered the callback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutAction {
+    Lookup,
+    Ocr,
+}
+
+#[derive(Debug, Clone, Default)]
+struct RegisteredShortcuts {
+    lookup: Option<Shortcut>,
+    ocr: Option<Shortcut>,
+}
 
 /// Complete explanation payload shared between Rust and the Lookup Popup UI.
 #[derive(Debug, Clone, Serialize)]
@@ -82,6 +96,9 @@ pub struct AppState {
     popup_idle_gen: AtomicU64,
     lookup_capture_active: AtomicBool,
     last_hotkey_at: Mutex<Option<Instant>>,
+    ocr_capture_active: AtomicBool,
+    last_ocr_hotkey_at: Mutex<Option<Instant>>,
+    registered_shortcuts: Mutex<RegisteredShortcuts>,
     cached_settings: Mutex<Option<AppSettings>>,
     voice_install_active: AtomicBool,
     ocr_install_active: AtomicBool,
@@ -127,6 +144,9 @@ impl AppState {
             popup_idle_gen: AtomicU64::new(0),
             lookup_capture_active: AtomicBool::new(false),
             last_hotkey_at: Mutex::new(None),
+            ocr_capture_active: AtomicBool::new(false),
+            last_ocr_hotkey_at: Mutex::new(None),
+            registered_shortcuts: Mutex::new(RegisteredShortcuts::default()),
             cached_settings: Mutex::new(None),
             voice_install_active: AtomicBool::new(false),
             ocr_install_active: AtomicBool::new(false),
@@ -168,28 +188,31 @@ impl AppState {
     /// Prevents concurrent clipboard captures and debounces rapid hotkey double-taps.
     #[must_use]
     pub fn try_begin_lookup_capture(&self, debounce: Duration) -> Option<FlagGuard<'_>> {
-        let now = Instant::now();
-        {
-            let guard = self.last_hotkey_at.lock().ok()?;
-            if let Some(prev) = *guard
-                && now.duration_since(prev) < debounce
-            {
-                return None;
-            }
-        }
+        try_begin_debounced_flag(&self.lookup_capture_active, &self.last_hotkey_at, debounce)
+    }
 
-        let acquired = self
-            .lookup_capture_active
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok();
-        if !acquired {
-            return None;
-        }
+    /// Prevents concurrent Screen OCR captures and debounces rapid hotkey double-taps.
+    #[must_use]
+    pub fn try_begin_ocr_capture(&self, debounce: Duration) -> Option<FlagGuard<'_>> {
+        try_begin_debounced_flag(&self.ocr_capture_active, &self.last_ocr_hotkey_at, debounce)
+    }
 
-        if let Ok(mut guard) = self.last_hotkey_at.lock() {
-            *guard = Some(now);
+    pub fn set_registered_shortcuts(&self, lookup: Option<Shortcut>, ocr: Option<Shortcut>) {
+        if let Ok(mut guard) = self.registered_shortcuts.lock() {
+            *guard = RegisteredShortcuts { lookup, ocr };
         }
-        Some(FlagGuard(&self.lookup_capture_active))
+    }
+
+    #[must_use]
+    pub fn shortcut_action(&self, shortcut: &Shortcut) -> Option<ShortcutAction> {
+        let guard = self.registered_shortcuts.lock().ok()?;
+        if guard.lookup.as_ref() == Some(shortcut) {
+            Some(ShortcutAction::Lookup)
+        } else if guard.ocr.as_ref() == Some(shortcut) {
+            Some(ShortcutAction::Ocr)
+        } else {
+            None
+        }
     }
 
     #[must_use]
@@ -329,4 +352,32 @@ impl AppState {
             .lock()
             .map_or_else(|_| "main".to_owned(), |guard| guard.clone())
     }
+}
+
+fn try_begin_debounced_flag<'a>(
+    flag: &'a AtomicBool,
+    last_at: &Mutex<Option<Instant>>,
+    debounce: Duration,
+) -> Option<FlagGuard<'a>> {
+    let now = Instant::now();
+    {
+        let guard = last_at.lock().ok()?;
+        if let Some(prev) = *guard
+            && now.duration_since(prev) < debounce
+        {
+            return None;
+        }
+    }
+
+    let acquired = flag
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok();
+    if !acquired {
+        return None;
+    }
+
+    if let Ok(mut guard) = last_at.lock() {
+        *guard = Some(now);
+    }
+    Some(FlagGuard(flag))
 }

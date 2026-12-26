@@ -27,7 +27,7 @@ use tauri_plugin_autostart::ManagerExt as _;
 use tracing::info;
 
 use crate::error::CommandError;
-use crate::hotkey::{self, register_hotkey};
+use crate::hotkey::{self, register_hotkeys};
 use crate::service::{LookupOptions, perform_follow_up, perform_lookup};
 use crate::state::{AppState, LookupResult, LookupSnapshot, OcrSession, PopupChatState};
 use crate::tray::refresh_tray_due_count;
@@ -86,6 +86,7 @@ pub struct ServiceStatus {
     pub autostart_enabled: bool,
     pub start_minimized: bool,
     pub hotkey: String,
+    pub ocr_hotkey: String,
 }
 
 #[tauri::command]
@@ -329,6 +330,7 @@ pub fn get_service_status(
         autostart_enabled,
         start_minimized: settings.start_minimized,
         hotkey: settings.hotkey,
+        ocr_hotkey: settings.ocr_hotkey,
     })
 }
 
@@ -544,6 +546,7 @@ pub fn list_flashcards(
     state: State<'_, AppState>,
     source_lang: Option<String>,
     search: Option<String>,
+    tag: Option<String>,
 ) -> Result<Vec<Flashcard>, CommandError> {
     let lang = source_lang
         .as_deref()
@@ -554,7 +557,7 @@ pub fn list_flashcards(
 
     state
         .storage
-        .list_cards(lang.as_ref(), search.as_deref())
+        .list_cards(lang.as_ref(), search.as_deref(), tag.as_deref())
         .map_err(CommandError::from)
 }
 
@@ -563,6 +566,7 @@ pub fn list_due_flashcards(
     state: State<'_, AppState>,
     source_lang: Option<String>,
     limit: Option<usize>,
+    tag: Option<String>,
 ) -> Result<Vec<Flashcard>, CommandError> {
     let lang = source_lang
         .as_deref()
@@ -573,8 +577,18 @@ pub fn list_due_flashcards(
 
     state
         .storage
-        .list_due_cards(Utc::now(), lang.as_ref(), limit.unwrap_or(50))
+        .list_due_cards(
+            Utc::now(),
+            lang.as_ref(),
+            tag.as_deref(),
+            limit.unwrap_or(50),
+        )
         .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn list_flashcard_tags(state: State<'_, AppState>) -> Result<Vec<String>, CommandError> {
+    state.storage.list_tags().map_err(CommandError::from)
 }
 
 #[tauri::command]
@@ -759,17 +773,26 @@ pub fn update_settings(
     mut settings: AppSettings,
 ) -> Result<AppSettings, CommandError> {
     let trimmed_hotkey = settings.hotkey.trim().to_owned();
+    let trimmed_ocr_hotkey = settings.ocr_hotkey.trim().to_owned();
     settings.hotkey = trimmed_hotkey;
+    settings.ocr_hotkey = trimmed_ocr_hotkey;
     settings.groq_model = normalize_groq_model(&settings.groq_model);
     settings.max_selection_chars = settings.max_selection_chars.clamp(100, 10_000);
     settings.daily_reminder_hour = settings.daily_reminder_hour.min(23);
 
     let previous = state.get_settings().map_err(CommandError::from)?;
-    let hotkey_changed = settings.hotkey != previous.hotkey;
+    let hotkeys_changed =
+        settings.hotkey != previous.hotkey || settings.ocr_hotkey != previous.ocr_hotkey;
 
-    if hotkey_changed {
-        register_hotkey(&app, &settings.hotkey, Some(&previous.hotkey))
-            .map_err(CommandError::from)?;
+    if hotkeys_changed {
+        register_hotkeys(
+            &app,
+            &settings.hotkey,
+            &settings.ocr_hotkey,
+            Some(&previous.hotkey),
+            Some(&previous.ocr_hotkey),
+        )
+        .map_err(CommandError::from)?;
     }
 
     if settings.launch_at_startup != previous.launch_at_startup {
@@ -780,8 +803,8 @@ pub fn update_settings(
             autolaunch.disable()
         };
         if let Err(err) = res {
-            if hotkey_changed {
-                let _ = register_hotkey(&app, &previous.hotkey, None);
+            if hotkeys_changed {
+                let _ = register_hotkeys(&app, &previous.hotkey, &previous.ocr_hotkey, None, None);
             }
             return Err(CommandError::internal(format!(
                 "failed to update Windows startup entry: {err}"
@@ -794,6 +817,9 @@ pub fn update_settings(
         .save_settings(&settings)
         .map_err(CommandError::from)?;
     state.set_cached_settings(settings.clone());
+    if hotkeys_changed {
+        refresh_tray_due_count(&app);
+    }
     Ok(settings)
 }
 
@@ -1158,10 +1184,17 @@ pub async fn clear_ocr_models(state: State<'_, AppState>) -> Result<ClearOcrResu
     })
 }
 
+const OCR_HOTKEY_DEBOUNCE: Duration = Duration::from_millis(350);
+
 /// Captures the active monitor and opens a fullscreen borderless Screen OCR selection overlay.
 ///
 /// MUST be `async fn` on Windows because `WebviewWindowBuilder::build()` deadlocks on the main thread.
 pub async fn launch_screen_ocr(app: AppHandle) -> Result<(), CommandError> {
+    let state = app.state::<AppState>();
+    let Some(_ocr_guard) = state.try_begin_ocr_capture(OCR_HOTKEY_DEBOUNCE) else {
+        return Ok(());
+    };
+
     if let Some(popup) = app.get_webview_window("popup") {
         let _ = popup.hide();
     }

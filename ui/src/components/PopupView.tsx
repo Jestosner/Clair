@@ -26,6 +26,7 @@ import type {
   PopupChatState,
 } from "../types/clair";
 import { BrandAppIcon, BrandLogoLockup } from "./BrandMark";
+import { commitTagText, TagInput } from "./EditCardModal";
 import { ExplanationCard } from "./ExplanationCard";
 import { FollowUpChat } from "./FollowUpChat";
 
@@ -42,6 +43,7 @@ export function PopupView() {
 
   const [snapshot, setSnapshot] = useState<LookupSnapshot>({ status: "idle" });
   const [hotkey, setHotkey] = useState("Ctrl+Alt+T");
+  const [ocrHotkey, setOcrHotkey] = useState("Ctrl+Alt+O");
   const [pinned, setPinned] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
@@ -76,6 +78,8 @@ export function PopupView() {
   const [saveOpen, setSaveOpen] = useState(false);
   const [pinnedBeforeSave, setPinnedBeforeSave] = useState(false);
   const [draft, setDraft] = useState<NewFlashcard | null>(null);
+  const [pendingTag, setPendingTag] = useState("");
+  const [availableTags, setAvailableTags] = useState<string[]>([]);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [saveError, setSaveError] = useState<CommandError | null>(null);
   const [launchingOcr, setLaunchingOcr] = useState(false);
@@ -145,7 +149,9 @@ export function PopupView() {
     void clairApi
       .getSettings()
       .then((s) => {
-        if (active && s.hotkey) setHotkey(s.hotkey);
+        if (!active) return;
+        if (s.hotkey) setHotkey(s.hotkey);
+        setOcrHotkey(s.ocr_hotkey ?? "");
       })
       .catch(() => {});
 
@@ -294,8 +300,14 @@ export function PopupView() {
       literal_translation: result.explanation.literal_translation,
       register: result.explanation.register,
       notes: notesText ? `• ${notesText}` : null,
+      tags: [],
       example: primaryExample,
     });
+    setPendingTag("");
+    void clairApi
+      .listFlashcardTags()
+      .then(setAvailableTags)
+      .catch(() => {});
     setSaveError(null);
     setSaveStatus("idle");
     setPinnedBeforeSave(pinned);
@@ -317,6 +329,7 @@ export function PopupView() {
         phrase: draft.phrase.trim(),
         meaning: draft.meaning.trim(),
         context_sentence: draft.context_sentence?.trim() || null,
+        tags: commitTagText(draft.tags ?? [], pendingTag),
       });
       setSaveStatus("saved");
       closeSaveDrawer();
@@ -408,7 +421,7 @@ export function PopupView() {
             type="button"
             disabled={launchingOcr}
             onClick={() => void handleStartOcr()}
-            title="Scan unselectable text on screen (OCR)"
+            title={ocrHotkey ? `Scan screen text (${ocrHotkey})` : "Scan screen text (OCR)"}
             aria-label="Scan screen text with OCR"
             className="inline-flex h-[26px] items-center gap-[4px] rounded-[8px] border border-[var(--clair-border-brand)] bg-[var(--clair-bg-brand-soft)] px-[7px] text-[11px] font-semibold text-[var(--clair-text-brand)] transition-colors hover:bg-[var(--clair-bg-brand-solid)] hover:text-[var(--clair-text-on-brand)] disabled:opacity-50"
           >
@@ -498,7 +511,11 @@ export function PopupView() {
               className="inline-flex w-full items-center justify-center gap-[7px] rounded-[10px] border border-[var(--clair-border-brand)] bg-[var(--clair-bg-brand-soft)] px-[14px] py-[8px] text-[12px] font-semibold text-[var(--clair-text-brand)] transition-colors hover:bg-[var(--clair-bg-brand-solid)] hover:text-[var(--clair-text-on-brand)] disabled:opacity-50"
             >
               <ScanText className="size-[14px]" />
-              {launchingOcr ? "Capturing screen…" : "Scan unselectable text on screen (OCR)"}
+              {launchingOcr
+                ? "Capturing screen…"
+                : ocrHotkey
+                  ? `Scan screen text (${ocrHotkey})`
+                  : "Scan screen text (OCR)"}
             </button>
           </div>
         )}
@@ -682,6 +699,20 @@ export function PopupView() {
                 className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
               />
             </label>
+
+            <div className="flex flex-col gap-[4px]">
+              <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
+                Tags
+              </span>
+              <TagInput
+                tags={draft.tags ?? []}
+                pending={pendingTag}
+                onTagsChange={(tags) => setDraft({ ...draft, tags })}
+                onPendingChange={setPendingTag}
+                suggestions={availableTags}
+                placeholder="slang, work, podcasts"
+              />
+            </div>
 
             {saveError && (
               <p

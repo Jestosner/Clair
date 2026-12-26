@@ -51,6 +51,7 @@ export function CompanionView() {
   const [activeTab, setActiveTab] = useState<CompanionTab>(readInitialTab);
   const [dueCount, setDueCount] = useState<number>(0);
   const [hotkey, setHotkey] = useState<string>("Ctrl+Alt+T");
+  const [ocrHotkey, setOcrHotkey] = useState<string>("Ctrl+Alt+O");
   const [maximized, setMaximized] = useState<boolean>(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ status: "idle" });
   const { theme, toggleTheme } = useTheme();
@@ -63,6 +64,7 @@ export function CompanionView() {
       ]);
       setDueCount(stats.due_now);
       setHotkey(settings.hotkey || "Ctrl+Alt+T");
+      setOcrHotkey(settings.ocr_hotkey ?? "");
     } catch {
       // Non-fatal on initial mount
     }
@@ -279,7 +281,12 @@ export function CompanionView() {
               }
             >
               {activeTab === "review" && (
-                <ReviewTab hotkey={hotkey} onDueChanged={refreshChrome} />
+                <ReviewTab
+                  hotkey={hotkey}
+                  ocrHotkey={ocrHotkey}
+                  onDueChanged={refreshChrome}
+                  onNavigateTab={setActiveTab}
+                />
               )}
               {activeTab === "deck" && <DeckTab onCardsChanged={refreshChrome} />}
               {activeTab === "history" && <HistoryTab onCardSaved={refreshChrome} />}

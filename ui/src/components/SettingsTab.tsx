@@ -1,14 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Check,
-  ChevronDown,
-  Download,
-  KeyRound,
-  RefreshCw,
-  Trash2,
-  Upload,
-  Zap,
-} from "lucide-react";
+import { Check, ChevronDown, Download, RefreshCw, Trash2, Upload } from "lucide-react";
 
 import { clairApi, downloadTextFile, parseCommandError } from "../lib/api";
 import type { ApiKeyStatus, AppSettings, PrimaryAiProvider } from "../types/clair";
@@ -29,9 +20,9 @@ const GROQ_MODEL_PRESETS = [
 ];
 
 const GROQ_MODEL_LABELS: Record<string, string> = {
-  "qwen/qwen3.8-27b": "qwen/qwen3.8-27b · Qwen 3.8 27B (Recommended)",
-  "openai/gpt-oss-120b": "openai/gpt-oss-120b · GPT-OSS 120B",
-  "openai/gpt-oss-20b": "openai/gpt-oss-20b · GPT-OSS 20B (Ultra-fast)",
+  "qwen/qwen3.8-27b": "Qwen 3.8 27B (default)",
+  "openai/gpt-oss-120b": "GPT-OSS 120B",
+  "openai/gpt-oss-20b": "GPT-OSS 20B",
 };
 
 function formatGroqModelLabel(modelId: string): string {
@@ -47,8 +38,8 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [groqKeyInput, setGroqKeyInput] = useState("");
   const [fallbackModelsInput, setFallbackModelsInput] = useState("");
-  const [csvDoneLabel, setCsvDoneLabel] = useState<string | null>(null);
-  const [jsonDoneLabel, setJsonDoneLabel] = useState<string | null>(null);
+  const [csvDone, setCsvDone] = useState(false);
+  const [jsonDone, setJsonDone] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetIncludeKeys, setResetIncludeKeys] = useState(false);
@@ -66,7 +57,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       if (showFeedback) {
         setNotice({
           kind: "ok",
-          text: `Loaded ${models.length} active Groq ${models.length === 1 ? "model" : "models"}.`,
+          text: `Loaded ${models.length} Groq ${models.length === 1 ? "model" : "models"}.`,
         });
       }
     } catch (err) {
@@ -121,7 +112,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       setFallbackModelsInput(saved.gemini_fallback_models.join(", "));
       setDirty(false);
       onSettingsSaved();
-      setNotice({ kind: "ok", text: "Preferences saved." });
+      setNotice({ kind: "ok", text: "Saved." });
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
     } finally {
@@ -141,13 +132,13 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         const updated = await clairApi.setGroqApiKey(raw);
         setGroqKeyStatus(updated);
         setGroqKeyInput("");
-        setNotice({ kind: "ok", text: "Groq API key stored in Windows Credential Manager." });
+        setNotice({ kind: "ok", text: "Groq key saved." });
         void refreshLiveGroqModels(false);
       } else {
         const updated = await clairApi.setGeminiApiKey(raw);
         setKeyStatus(updated);
         setApiKeyInput("");
-        setNotice({ kind: "ok", text: "Gemini API key stored in Windows Credential Manager." });
+        setNotice({ kind: "ok", text: "Gemini key saved." });
       }
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
@@ -162,11 +153,11 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         const updated = await clairApi.deleteGroqApiKey();
         setGroqKeyStatus(updated);
         setLiveGroqModels([]);
-        setNotice({ kind: "ok", text: "Groq API key removed." });
+        setNotice({ kind: "ok", text: "Groq key removed." });
       } else {
         const updated = await clairApi.deleteGeminiApiKey();
         setKeyStatus(updated);
-        setNotice({ kind: "ok", text: "Gemini API key removed." });
+        setNotice({ kind: "ok", text: "Gemini key removed." });
       }
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
@@ -179,9 +170,9 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       const date = new Date().toISOString().slice(0, 10);
       const filename = `clair-anki-${date}.csv`;
       downloadTextFile(filename, csv, "text/csv;charset=utf-8");
-      setCsvDoneLabel(filename);
+      setCsvDone(true);
       setNotice({ kind: "ok", text: `Exported ${filename}` });
-      setTimeout(() => setCsvDoneLabel(null), 3500);
+      setTimeout(() => setCsvDone(false), 3500);
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
     }
@@ -193,9 +184,9 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       const date = new Date().toISOString().slice(0, 10);
       const filename = `clair-backup-${date}.json`;
       downloadTextFile(filename, json, "application/json;charset=utf-8");
-      setJsonDoneLabel(filename);
+      setJsonDone(true);
       setNotice({ kind: "ok", text: `Exported ${filename}` });
-      setTimeout(() => setJsonDoneLabel(null), 3500);
+      setTimeout(() => setJsonDone(false), 3500);
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
     }
@@ -213,7 +204,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       setNotice({
         kind: "ok",
         text: `Restored ${summary.imported} ${summary.imported === 1 ? "card" : "cards"}${
-          summary.skipped > 0 ? ` (${summary.skipped} already in deck)` : ""
+          summary.skipped > 0 ? ` (${summary.skipped} skipped)` : ""
         }.`,
       });
       onSettingsSaved();
@@ -238,9 +229,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       setResetIncludeKeys(false);
       setNotice({
         kind: "ok",
-        text: resetIncludeKeys
-          ? "Cleared all local data and removed saved API keys."
-          : "Cleared all local cards, history, saved chats, and audio cache.",
+        text: resetIncludeKeys ? "Local data and API keys cleared." : "Local data cleared.",
       });
       onSettingsSaved();
     } catch (err) {
@@ -262,10 +251,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
   const activeKeyStatus = isGroq ? groqKeyStatus : keyStatus;
   const activeProviderLabel = isGroq ? "Groq" : "Gemini";
 
-  // Merge curated active Groq presets with live models returned by Groq's `/v1/models`.
-  const mergedGroqModels = Array.from(
-    new Set([...GROQ_MODEL_PRESETS, ...liveGroqModels]),
-  );
+  const mergedGroqModels = Array.from(new Set([...GROQ_MODEL_PRESETS, ...liveGroqModels]));
   const activeModels = isGroq ? mergedGroqModels : GEMINI_MODEL_PRESETS;
   const activeModelValue = isGroq ? settings.groq_model : settings.gemini_model;
   const modelOptions = activeModels.includes(activeModelValue)
@@ -273,7 +259,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
     : [activeModelValue, ...activeModels];
 
   return (
-    <div className="flex flex-col gap-[10px] px-[40px] pt-[2px] pb-[24px]">
+    <div className="flex flex-col gap-[12px] px-[40px] pt-[2px] pb-[24px]">
       {/* Page Header */}
       <div className="flex items-center justify-between gap-[12px]">
         <h1 className="text-[22px] font-bold leading-[28px] tracking-[-0.4px] text-[var(--clair-text-primary)]">
@@ -294,11 +280,11 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         )}
       </div>
 
-      {/* 1. GENERAL SETTINGS */}
-      <section className="flex flex-col gap-[8px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[12px]">
+      {/* General */}
+      <section className="flex flex-col gap-[9px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
         <div className="flex items-center justify-between">
-          <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
-            GENERAL SETTINGS
+          <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
+            General
           </h2>
           <button
             type="button"
@@ -317,7 +303,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
         <div className="flex items-center justify-between gap-[12px]">
           <label
             htmlFor="max-chars-guardrail"
-            className="text-[12px] leading-[18px] text-[var(--clair-text-primary)]"
+            className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]"
           >
             Max highlighted characters
           </label>
@@ -332,35 +318,35 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
                 max_selection_chars: Math.max(100, Number(e.target.value) || 1500),
               })
             }
-            className="h-[28px] w-[78px] rounded-[7px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[10px] text-[12px] font-medium leading-[16px] text-[var(--clair-text-primary)] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+            className="h-[28px] w-[78px] rounded-[7px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[10px] text-[12px] font-medium leading-[16px] text-[var(--clair-text-primary)] tabular-nums focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
           />
         </div>
 
         <div className="flex items-center justify-between gap-[12px]">
-          <span className="text-[12px] leading-[18px] text-[var(--clair-text-primary)]">
-            Launch Clair automatically as a background service at Windows sign-in
+          <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
+            Launch at Windows sign-in
           </span>
           <ToggleSwitch
             checked={settings.launch_at_startup}
             onChange={(checked) => patchSettings({ launch_at_startup: checked })}
-            ariaLabel="Launch Clair automatically at Windows sign-in"
+            ariaLabel="Launch at Windows sign-in"
           />
         </div>
 
         <div className="flex items-center justify-between gap-[12px]">
-          <span className="text-[12px] leading-[18px] text-[var(--clair-text-primary)]">
-            Start silently minimized in the system tray (no window on launch)
+          <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
+            Start minimized to tray
           </span>
           <ToggleSwitch
             checked={settings.start_minimized}
             onChange={(checked) => patchSettings({ start_minimized: checked })}
-            ariaLabel="Start silently minimized in the system tray"
+            ariaLabel="Start minimized to tray"
           />
         </div>
 
         <div className="flex items-center justify-between gap-[12px]">
-          <span className="text-[12px] leading-[18px] text-[var(--clair-text-primary)]">
-            Gentle daily review notification (when cards are due)
+          <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
+            Daily review reminder
           </span>
           <div className="flex items-center gap-[8px]">
             {settings.daily_reminder_enabled && (
@@ -382,37 +368,32 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
             <ToggleSwitch
               checked={settings.daily_reminder_enabled}
               onChange={(checked) => patchSettings({ daily_reminder_enabled: checked })}
-              ariaLabel="Gentle daily review notification"
+              ariaLabel="Daily review reminder"
             />
           </div>
         </div>
 
         <div className="flex items-center justify-between gap-[12px]">
-          <span className="text-[12px] leading-[18px] text-[var(--clair-text-primary)]">
-            Automatically download &amp; install updates when available
+          <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
+            Auto-update
           </span>
           <ToggleSwitch
             checked={settings.auto_update_enabled}
             onChange={(checked) => patchSettings({ auto_update_enabled: checked })}
-            ariaLabel="Automatically download and install updates"
+            ariaLabel="Auto-update"
           />
         </div>
       </section>
 
-      {/* 2. LANGUAGE & SHORTCUT */}
-      <section className="flex flex-col gap-[8px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[11px]">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
-            LANGUAGE &amp; SHORTCUT
-          </h2>
-          <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
-            Source language auto-detected
-          </span>
-        </div>
+      {/* Language & shortcuts */}
+      <section className="flex flex-col gap-[10px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
+        <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
+          Language &amp; shortcuts
+        </h2>
 
-        <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-[1fr_180px]">
+        <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-[1fr_144px_144px]">
           <label className="flex flex-col gap-[4px]">
-            <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
+            <span className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-muted)]">
               Explanation language
             </span>
             <div className="relative h-[38px]">
@@ -432,43 +413,58 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
           </label>
 
           <label className="flex flex-col gap-[4px]">
-            <span className="text-[10px] font-medium leading-[14px] tracking-[0.3px] text-[var(--clair-text-muted)]">
-              Hotkey
+            <span className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-muted)]">
+              Lookup hotkey
             </span>
             <input
               type="text"
               value={settings.hotkey}
               onChange={(e) => patchSettings({ hotkey: e.target.value })}
               placeholder="Ctrl+Alt+T"
-              className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+              className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+            />
+          </label>
+
+          <label className="flex flex-col gap-[4px]">
+            <span className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-muted)]">
+              Screen OCR hotkey
+            </span>
+            <input
+              type="text"
+              value={settings.ocr_hotkey}
+              onChange={(e) => patchSettings({ ocr_hotkey: e.target.value })}
+              placeholder="Disabled"
+              title="Leave blank to disable"
+              aria-label="Screen OCR hotkey, leave blank to disable"
+              className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
             />
           </label>
         </div>
       </section>
 
-      {/* 3. AI PROVIDER & MODEL */}
-      <section className="flex flex-col gap-[8px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[11px]">
+      {/* AI provider */}
+      <section className="flex flex-col gap-[10px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
         <div className="flex flex-wrap items-center justify-between gap-[8px]">
-          <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
-            AI PROVIDER &amp; MODEL
+          <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
+            AI provider
           </h2>
           <div className="flex items-center gap-[6px]">
             <span
-              className={`rounded-[6px] px-[8px] py-[2px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-primary)] ${
+              className={`rounded-[6px] px-[8px] py-[2px] text-[11px] font-medium leading-[15px] ${
                 activeKeyStatus?.configured
-                  ? "bg-[var(--clair-bg-emerald-soft)]"
-                  : "bg-[var(--clair-bg-saffron-soft)]"
+                  ? "bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
+                  : "bg-[var(--clair-bg-saffron-soft)] text-[var(--clair-text-saffron)]"
               }`}
             >
               {activeKeyStatus?.configured
-                ? `${activeProviderLabel} stored · ${activeKeyStatus.maskedPreview ?? "••••"}`
+                ? `${activeProviderLabel} saved · ${activeKeyStatus.maskedPreview ?? "••••"}`
                 : `${activeProviderLabel} key not set`}
             </span>
             {activeKeyStatus?.configured && (
               <button
                 type="button"
                 onClick={() => void handleClearActiveKey()}
-                className="rounded-[6px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[8px] py-[2px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-secondary)] transition-colors hover:border-[var(--clair-border-rose)] hover:text-[var(--clair-text-rose)]"
+                className="rounded-[6px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[8px] py-[2px] text-[11px] font-medium leading-[15px] text-[var(--clair-text-secondary)] transition-colors hover:border-[var(--clair-border-rose)] hover:text-[var(--clair-text-rose)]"
               >
                 Clear key
               </button>
@@ -476,29 +472,25 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
           </div>
         </div>
 
-        {/* Provider Selector Cards */}
         <div className="grid grid-cols-2 gap-[8px]">
           <ProviderTabButton
             active={!isGroq}
-            label="Google Gemini"
-            icon={KeyRound}
+            label="Gemini"
             onClick={() => patchSettings({ primary_provider: "gemini" as PrimaryAiProvider })}
           />
           <ProviderTabButton
             active={isGroq}
-            label="Groq (Fast Failover)"
-            icon={Zap}
+            label="Groq"
             onClick={() => patchSettings({ primary_provider: "groq" as PrimaryAiProvider })}
           />
         </div>
 
-        {/* Active Provider Model + API Key Row */}
         <div className="grid grid-cols-1 gap-[12px] sm:grid-cols-2">
           <div className="flex flex-col gap-[4px]">
             <div className="flex items-center justify-between">
               <label
                 htmlFor="ai-model-select"
-                className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]"
+                className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-muted)]"
               >
                 {isGroq ? "Groq model" : "Gemini model"}
               </label>
@@ -507,12 +499,12 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
                   type="button"
                   disabled={loadingGroqModels}
                   onClick={() => void refreshLiveGroqModels(true)}
-                  className="inline-flex items-center gap-[4px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-brand)] hover:underline disabled:opacity-50"
+                  className="inline-flex items-center gap-[4px] text-[11px] font-medium leading-[15px] text-[var(--clair-text-brand)] hover:underline disabled:opacity-50"
                 >
                   <RefreshCw
                     className={`size-[10px] ${loadingGroqModels ? "animate-spin" : ""}`}
                   />
-                  Refresh models
+                  Refresh
                 </button>
               )}
             </div>
@@ -539,7 +531,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
 
           <form onSubmit={handleSaveActiveKey} className="flex flex-col gap-[4px]">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+              <span className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-muted)]">
                 {isGroq ? "Groq API key" : "Gemini API key"}
               </span>
               <button
@@ -551,9 +543,9 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
                       : "https://aistudio.google.com/apikey",
                   )
                 }
-                className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-brand)] hover:underline"
+                className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-brand)] hover:underline"
               >
-                Get free key ↗
+                Get API key ↗
               </button>
             </div>
             <div className="flex items-center gap-[6px]">
@@ -563,7 +555,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
                 onChange={(e) =>
                   isGroq ? setGroqKeyInput(e.target.value) : setApiKeyInput(e.target.value)
                 }
-                placeholder={isGroq ? "Paste gsk_… API key" : "Paste AIzaSy… API key"}
+                placeholder={isGroq ? "gsk_…" : "AIzaSy…"}
                 className="h-[38px] min-w-0 flex-1 rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
               />
               <button
@@ -576,11 +568,10 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
           </form>
         </div>
 
-        {/* Fallback chain configuration & failover status */}
-        {!isGroq ? (
+        {!isGroq && (
           <label className="flex items-center justify-between gap-[10px] pt-[2px]">
-            <span className="shrink-0 text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
-              Auto-fallback models
+            <span className="shrink-0 text-[11px] font-medium leading-[15px] text-[var(--clair-text-muted)]">
+              Fallback models
             </span>
             <input
               type="text"
@@ -593,28 +584,20 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
               className="h-[28px] max-w-[420px] flex-1 rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-canvas)] px-[10px] font-mono text-[11px] text-[var(--clair-text-secondary)] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
             />
           </label>
-        ) : (
-          <p className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
-            Automatic Groq fallback: qwen/qwen3.8-27b → openai/gpt-oss-120b → openai/gpt-oss-20b
-          </p>
         )}
 
         {keyStatus?.configured && groqKeyStatus?.configured && (
-          <p className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-emerald)]">
-            Cross-provider failover active:{" "}
-            {isGroq ? "Groq → Google Gemini" : "Google Gemini → Groq"}
+          <p className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-emerald)]">
+            Failover: {isGroq ? "Groq → Gemini" : "Gemini → Groq"}
           </p>
         )}
       </section>
 
-      {/* 4. DATA & BACKUPS */}
-      <section className="flex flex-col gap-[5px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[11px]">
-        <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
-          DATA &amp; BACKUPS
+      {/* Data */}
+      <section className="flex flex-col gap-[10px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
+        <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
+          Data
         </h2>
-        <p className="text-[11px] leading-[15px] text-[var(--clair-text-muted)]">
-          All flashcards and history stay locally. Export, restore from JSON, or clear local data anytime.
-        </p>
         <input
           ref={restoreInputRef}
           type="file"
@@ -622,18 +605,18 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
           className="hidden"
           onChange={(e) => void handleRestoreFile(e)}
         />
-        <div className="flex flex-wrap items-center justify-between gap-[8px] pt-[4px]">
+        <div className="flex flex-wrap items-center justify-between gap-[8px]">
           <div className="flex flex-wrap items-center gap-[8px]">
             <button
               type="button"
               onClick={() => void handleExportCsv()}
               className={`inline-flex items-center gap-[6px] rounded-[8px] border px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors ${
-                csvDoneLabel
+                csvDone
                   ? "border-[var(--clair-border-emerald)] bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
                   : "border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
               }`}
             >
-              {csvDoneLabel ? (
+              {csvDone ? (
                 <>
                   <Check className="size-[13px]" />
                   Done!
@@ -649,12 +632,12 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
               type="button"
               onClick={() => void handleExportJson()}
               className={`inline-flex items-center gap-[6px] rounded-[8px] border px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors ${
-                jsonDoneLabel
+                jsonDone
                   ? "border-[var(--clair-border-emerald)] bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
                   : "border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
               }`}
             >
-              {jsonDoneLabel ? (
+              {jsonDone ? (
                 <>
                   <Check className="size-[13px]" />
                   Done!
@@ -675,12 +658,6 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
               <Upload className="size-[13px]" />
               {restoring ? "Restoring…" : "Restore JSON"}
             </button>
-            {(csvDoneLabel || jsonDoneLabel) && (
-              <span className="inline-flex items-center gap-[4px] text-[11px] font-medium text-[var(--clair-text-emerald)]">
-                <Check className="size-[12px]" />
-                Saved {csvDoneLabel ?? jsonDoneLabel}
-              </span>
-            )}
           </div>
 
           {!resetConfirmOpen && (
@@ -699,11 +676,11 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
           <div
             role="alertdialog"
             aria-label="Confirm local data reset"
-            className="mt-[6px] flex flex-wrap items-center justify-between gap-[10px] rounded-[10px] border border-[var(--clair-border-rose)] bg-[var(--clair-bg-rose-soft)] px-[12px] py-[9px]"
+            className="flex flex-wrap items-center justify-between gap-[10px] rounded-[10px] border border-[var(--clair-border-rose)] bg-[var(--clair-bg-rose-soft)] px-[12px] py-[9px]"
           >
             <div className="flex flex-col gap-[4px]">
               <span className="text-[11.5px] font-semibold text-[var(--clair-text-rose)]">
-                Delete all flashcards, review logs, cache, history, and saved chats?
+                Delete all cards, review logs, cache, history, and saved chats?
               </span>
               <label className="inline-flex items-center gap-[6px] text-[11px] text-[var(--clair-text-primary)]">
                 <input
@@ -711,7 +688,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
                   checked={resetIncludeKeys}
                   onChange={(e) => setResetIncludeKeys(e.target.checked)}
                 />
-                Also remove saved Gemini and Groq API keys
+                Also remove saved API keys
               </label>
             </div>
             <div className="flex items-center gap-[6px]">
@@ -745,25 +722,22 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
 function ProviderTabButton({
   active,
   label,
-  icon: Icon,
   onClick,
 }: {
   active: boolean;
   label: string;
-  icon: typeof KeyRound;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`flex items-center gap-[8px] rounded-[12px] px-[12px] py-[8px] text-left transition-colors ${
+      className={`flex items-center justify-center rounded-[12px] px-[12px] py-[8px] transition-colors ${
         active
           ? "border-[1.5px] border-[var(--clair-border-brand-focus)] bg-[var(--clair-bg-brand-soft)] text-[var(--clair-text-brand)]"
           : "border border-[var(--clair-border-default)] bg-[var(--clair-bg-canvas)] text-[var(--clair-text-secondary)] hover:bg-[var(--clair-bg-subtle)]"
       }`}
     >
-      <Icon className="size-[14px] shrink-0" />
       <span className="truncate text-[13px] font-semibold leading-[18px] tracking-[-0.1px]">
         {label}
       </span>
