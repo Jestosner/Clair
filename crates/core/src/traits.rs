@@ -105,14 +105,18 @@ pub trait Storage: Send + Sync {
         &self,
         source_lang: Option<&LanguageCode>,
         search_query: Option<&str>,
+        tag: Option<&str>,
     ) -> Result<Vec<Flashcard>, CoreError>;
 
     fn list_due_cards(
         &self,
         now: DateTime<Utc>,
         source_lang: Option<&LanguageCode>,
+        tag: Option<&str>,
         limit: usize,
     ) -> Result<Vec<Flashcard>, CoreError>;
+
+    fn list_tags(&self) -> Result<Vec<String>, CoreError>;
 
     fn count_due_cards(&self, now: DateTime<Utc>) -> Result<u64, CoreError>;
 

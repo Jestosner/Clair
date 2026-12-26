@@ -88,6 +88,7 @@ export interface Flashcard {
   literal_translation: string | null;
   register: Register;
   notes: string | null;
+  tags: string[];
   example: ExampleSentence | null;
   srs: SrsState;
   created_at: string;
@@ -103,6 +104,7 @@ export interface NewFlashcard {
   literal_translation: string | null;
   register: Register;
   notes: string | null;
+  tags?: string[];
   example: ExampleSentence | null;
 }
 
@@ -114,6 +116,7 @@ export interface UpdateFlashcard {
   literal_translation: string | null;
   register: Register;
   notes: string | null;
+  tags?: string[];
   example: ExampleSentence | null;
 }
 
@@ -130,6 +133,7 @@ export interface StudyStats {
   reviewed_today: number;
   new_cards: number;
   mastered_cards: number;
+  streak_days: number;
 }
 
 export interface LookupHistoryEntry {
@@ -149,6 +153,7 @@ export interface AppSettings {
   source_lang: string;
   target_lang: string;
   hotkey: string;
+  ocr_hotkey: string;
   primary_provider: PrimaryAiProvider;
   gemini_model: string;
   gemini_fallback_models: string[];
@@ -284,6 +289,7 @@ export interface ServiceStatus {
   autostartEnabled: boolean;
   startMinimized: boolean;
   hotkey: string;
+  ocrHotkey: string;
 }
 
 export interface CommandError {
@@ -324,14 +330,14 @@ export type LookupSnapshot =
     };
 
 export const LANGUAGE_OPTIONS: { code: string; label: string }[] = [
-  { code: "fr", label: "French (fr)" },
-  { code: "en", label: "English (en)" },
-  { code: "es", label: "Spanish (es)" },
-  { code: "de", label: "German (de)" },
-  { code: "it", label: "Italian (it)" },
-  { code: "pt", label: "Portuguese (pt)" },
-  { code: "ar", label: "Arabic (ar)" },
-  { code: "ja", label: "Japanese (ja)" },
-  { code: "ko", label: "Korean (ko)" },
-  { code: "zh", label: "Chinese (zh)" },
+  { code: "fr", label: "French" },
+  { code: "en", label: "English" },
+  { code: "es", label: "Spanish" },
+  { code: "de", label: "German" },
+  { code: "it", label: "Italian" },
+  { code: "pt", label: "Portuguese" },
+  { code: "ar", label: "Arabic" },
+  { code: "ja", label: "Japanese" },
+  { code: "ko", label: "Korean" },
+  { code: "zh", label: "Chinese" },
 ];

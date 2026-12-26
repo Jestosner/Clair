@@ -133,16 +133,19 @@ export const clairApi = {
   saveFlashcard: (draft: NewFlashcard) => invoke<Flashcard>("save_flashcard", { draft }),
   updateFlashcard: (update: UpdateFlashcard) => invoke<Flashcard>("update_flashcard", { update }),
   deleteFlashcard: (cardId: string) => invoke<void>("delete_flashcard", { cardId }),
-  listFlashcards: (sourceLang?: string, search?: string) =>
+  listFlashcards: (sourceLang?: string, search?: string, tag?: string) =>
     invoke<Flashcard[]>("list_flashcards", {
       sourceLang: sourceLang || null,
       search: search || null,
+      tag: tag || null,
     }),
-  listDueFlashcards: (sourceLang?: string, limit = 50) =>
+  listDueFlashcards: (sourceLang?: string, limit = 50, tag?: string) =>
     invoke<Flashcard[]>("list_due_flashcards", {
       sourceLang: sourceLang || null,
       limit,
+      tag: tag || null,
     }),
+  listFlashcardTags: () => invoke<string[]>("list_flashcard_tags"),
   previewCardRatings: (cardId: string) =>
     invoke<RatingPreview>("preview_card_ratings", { cardId }),
   submitReview: (cardId: string, rating: ReviewRating) =>

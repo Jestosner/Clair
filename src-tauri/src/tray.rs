@@ -103,10 +103,29 @@ fn build_tray_menu(
         format!("Review Due Cards ({due_count} due)")
     };
 
+    let (lookup_hotkey, ocr_hotkey) = app
+        .try_state::<AppState>()
+        .and_then(|state| state.get_settings().ok())
+        .map_or_else(
+            || (None, None),
+            |s| {
+                let lookup = (!s.hotkey.trim().is_empty()).then_some(s.hotkey);
+                let ocr = (!s.ocr_hotkey.trim().is_empty()).then_some(s.ocr_hotkey);
+                (lookup, ocr)
+            },
+        );
+    let lookup_label = lookup_hotkey.map_or_else(
+        || "Explain Highlighted Text".to_owned(),
+        |k| format!("Explain Highlighted Text ({k})"),
+    );
+    let ocr_label = ocr_hotkey.map_or_else(
+        || "Scan Screen Text (OCR)".to_owned(),
+        |k| format!("Scan Screen Text ({k})"),
+    );
+
     let due_item = MenuItemBuilder::with_id(MENU_DUE, due_label).build(app)?;
-    let lookup_item =
-        MenuItemBuilder::with_id(MENU_LOOKUP, "Explain Highlighted Text").build(app)?;
-    let ocr_item = MenuItemBuilder::with_id(MENU_OCR, "Scan Screen Text (OCR)").build(app)?;
+    let lookup_item = MenuItemBuilder::with_id(MENU_LOOKUP, lookup_label).build(app)?;
+    let ocr_item = MenuItemBuilder::with_id(MENU_OCR, ocr_label).build(app)?;
     let open_item = MenuItemBuilder::with_id(MENU_OPEN, "Open Clair").build(app)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItemBuilder::with_id(MENU_QUIT, "Quit Clair").build(app)?;

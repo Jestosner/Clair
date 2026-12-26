@@ -77,11 +77,17 @@ pub fn run() {
         return;
     };
     let initial_hotkey = initial_settings.hotkey.clone();
+    let initial_ocr_hotkey = initial_settings.ocr_hotkey.clone();
 
     let cli_minimized = std::env::args().any(|arg| arg == "--minimized" || arg == "--background");
     let start_minimized = cli_minimized || initial_settings.start_minimized;
 
-    let builder = build_tauri_builder(app_state, initial_hotkey, start_minimized);
+    let builder = build_tauri_builder(
+        app_state,
+        initial_hotkey,
+        initial_ocr_hotkey,
+        start_minimized,
+    );
 
     match builder.build(tauri::generate_context!()) {
         Ok(app) => {
@@ -104,6 +110,7 @@ pub fn run() {
 fn build_tauri_builder(
     app_state: AppState,
     initial_hotkey: String,
+    initial_ocr_hotkey: String,
     start_minimized: bool,
 ) -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
@@ -125,7 +132,12 @@ fn build_tauri_builder(
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
-            setup_app(app.handle(), &initial_hotkey, start_minimized)?;
+            setup_app(
+                app.handle(),
+                &initial_hotkey,
+                &initial_ocr_hotkey,
+                start_minimized,
+            )?;
             Ok(())
         })
         .on_window_event(handle_window_event)
@@ -157,6 +169,7 @@ fn build_tauri_builder(
             commands::delete_flashcard,
             commands::list_flashcards,
             commands::list_due_flashcards,
+            commands::list_flashcard_tags,
             commands::preview_card_ratings,
             commands::submit_review,
             commands::get_study_stats,
@@ -198,12 +211,18 @@ fn build_tauri_builder(
 fn setup_app(
     handle: &tauri::AppHandle,
     initial_hotkey: &str,
+    initial_ocr_hotkey: &str,
     start_minimized: bool,
 ) -> tauri::Result<()> {
     tray::setup_tray(handle)?;
 
-    if let Err(err) = hotkey::setup_global_hotkey(handle, initial_hotkey) {
-        warn!(error = %err, hotkey = %initial_hotkey, "global hotkey failed to register on startup");
+    if let Err(err) = hotkey::setup_global_hotkeys(handle, initial_hotkey, initial_ocr_hotkey) {
+        warn!(
+            error = %err,
+            hotkey = %initial_hotkey,
+            ocr_hotkey = %initial_ocr_hotkey,
+            "global hotkeys failed to register on startup"
+        );
     }
 
     reminder::spawn_daily_reminder_loop(handle.clone());

@@ -390,6 +390,7 @@ mod tests {
                 literal_translation: Some("To have the cockroach".to_owned()),
                 register: Register::Casual,
                 notes: None,
+                tags: vec![],
                 example: None,
             },
             now,

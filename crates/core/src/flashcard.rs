@@ -12,6 +12,15 @@ use crate::{
 /// Default global shortcut (avoids Chrome/Edge/VS Code's `Ctrl+Shift+T` tab-reopen shortcut).
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+T";
 
+/// Default global shortcut for Screen OCR capture (leave empty in Settings to disable).
+pub const DEFAULT_OCR_HOTKEY: &str = "Ctrl+Alt+O";
+
+/// Maximum number of tags stored per flashcard.
+pub const MAX_CARD_TAGS: usize = 10;
+
+/// Maximum character length of a single normalized flashcard tag.
+pub const MAX_TAG_LEN: usize = 32;
+
 /// Default Google Gemini model ID (fast workhorse tier, configurable in Settings).
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-4-hydrogen";
 
@@ -205,6 +214,8 @@ pub struct Flashcard {
     pub literal_translation: Option<String>,
     pub register: Register,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub example: Option<ExampleSentence>,
     pub srs: SrsState,
     pub created_at: DateTime<Utc>,
@@ -222,6 +233,8 @@ pub struct NewFlashcard {
     pub literal_translation: Option<String>,
     pub register: Register,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub example: Option<ExampleSentence>,
 }
 
@@ -235,7 +248,41 @@ pub struct UpdateFlashcard {
     pub literal_translation: Option<String>,
     pub register: Register,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub example: Option<ExampleSentence>,
+}
+
+/// Normalizes user-entered tags: strips leading `#`, lowercases, collapses whitespace into `-`,
+/// truncates each tag to `MAX_TAG_LEN` chars, deduplicates preserving order, and caps at
+/// `MAX_CARD_TAGS`.
+#[must_use]
+pub fn normalize_tags(raw: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(raw.len().min(MAX_CARD_TAGS));
+    for item in raw {
+        let stripped = item.trim().trim_start_matches('#').trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        let collapsed = stripped
+            .to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("-");
+        if collapsed.is_empty() {
+            continue;
+        }
+        let truncated: String = collapsed.chars().take(MAX_TAG_LEN).collect();
+        let tag = truncated.trim_end_matches('-').to_owned();
+        if tag.is_empty() || out.contains(&tag) {
+            continue;
+        }
+        out.push(tag);
+        if out.len() >= MAX_CARD_TAGS {
+            break;
+        }
+    }
+    out
 }
 
 impl Flashcard {
@@ -258,6 +305,7 @@ impl Flashcard {
             literal_translation: clean_optional(draft.literal_translation),
             register: draft.register,
             notes: clean_optional(draft.notes),
+            tags: normalize_tags(&draft.tags),
             example: draft.example,
             srs: SrsState::new(now),
             created_at: now,
@@ -319,6 +367,7 @@ pub struct StudyStats {
     pub reviewed_today: u64,
     pub new_cards: u64,
     pub mastered_cards: u64,
+    pub streak_days: u64,
 }
 
 /// User-configurable application settings (persisted in SQLite; API keys live in Credential Manager).
@@ -328,6 +377,8 @@ pub struct AppSettings {
     pub source_lang: LanguageCode,
     pub target_lang: LanguageCode,
     pub hotkey: String,
+    #[serde(default = "default_ocr_hotkey")]
+    pub ocr_hotkey: String,
     #[serde(default)]
     pub primary_provider: PrimaryAiProvider,
     pub gemini_model: String,
@@ -349,6 +400,10 @@ const fn default_true() -> bool {
     true
 }
 
+fn default_ocr_hotkey() -> String {
+    DEFAULT_OCR_HOTKEY.to_owned()
+}
+
 fn default_gemini_fallback_models() -> Vec<String> {
     DEFAULT_GEMINI_FALLBACK_MODELS
         .iter()
@@ -366,6 +421,7 @@ impl Default for AppSettings {
             source_lang: LanguageCode::french(),
             target_lang: LanguageCode::english(),
             hotkey: DEFAULT_HOTKEY.to_owned(),
+            ocr_hotkey: default_ocr_hotkey(),
             primary_provider: PrimaryAiProvider::Gemini,
             gemini_model: DEFAULT_GEMINI_MODEL.to_owned(),
             gemini_fallback_models: default_gemini_fallback_models(),
@@ -415,6 +471,11 @@ mod tests {
                 literal_translation: Some("To have the cockroach".to_owned()),
                 register: Register::Casual,
                 notes: None,
+                tags: vec![
+                    "  #Slang ".to_owned(),
+                    "Work Trips".to_owned(),
+                    "slang".to_owned(),
+                ],
                 example: None,
             },
             now,
@@ -425,8 +486,61 @@ mod tests {
         assert_eq!(card.normalized_phrase, "avoir le cafard");
         assert_eq!(card.context_sentence, None);
         assert_eq!(card.meaning, "To feel down / blue");
+        assert_eq!(card.tags, vec!["slang", "work-trips"]);
         assert_eq!(card.srs.state, CardState::New);
         assert_eq!(card.srs.due, now);
+    }
+
+    #[test]
+    fn normalize_tags_handles_prefixes_whitespace_dupes_and_caps() {
+        let raw: Vec<String> = vec![
+            "   ".to_owned(),
+            "###".to_owned(),
+            "  #French  Slang  ".to_owned(),
+            "french-slang".to_owned(),
+            "t1".to_owned(),
+            "t2".to_owned(),
+            "t3".to_owned(),
+            "t4".to_owned(),
+            "t5".to_owned(),
+            "t6".to_owned(),
+            "t7".to_owned(),
+            "t8".to_owned(),
+            "t9".to_owned(),
+            "t10-overflow".to_owned(),
+        ];
+        let normalized = normalize_tags(&raw);
+        assert_eq!(normalized.len(), MAX_CARD_TAGS);
+        assert_eq!(normalized[0], "french-slang");
+        assert_eq!(normalized[9], "t9");
+
+        let long = vec![format!("{}   tail", "é".repeat(40))];
+        let truncated = normalize_tags(&long);
+        assert_eq!(truncated[0].chars().count(), MAX_TAG_LEN);
+    }
+
+    #[test]
+    fn legacy_settings_json_defaults_ocr_hotkey_and_preserves_empty() {
+        let legacy = r#"{
+            "source_lang": "fr",
+            "target_lang": "en",
+            "hotkey": "Ctrl+Alt+T",
+            "gemini_model": "gemini-4-hydrogen",
+            "max_selection_chars": 1500,
+            "launch_at_startup": false,
+            "daily_reminder_enabled": false,
+            "daily_reminder_hour": 20
+        }"#;
+        let loaded: AppSettings = serde_json::from_str(legacy).expect("legacy settings");
+        assert_eq!(loaded.ocr_hotkey, "Ctrl+Alt+O");
+
+        let disabled = legacy.replace(
+            r#""hotkey": "Ctrl+Alt+T","#,
+            r#""hotkey": "Ctrl+Alt+T", "ocr_hotkey": "","#,
+        );
+        let loaded_disabled: AppSettings =
+            serde_json::from_str(&disabled).expect("disabled ocr hotkey");
+        assert_eq!(loaded_disabled.ocr_hotkey, "");
     }
 
     #[test]
@@ -435,6 +549,7 @@ mod tests {
         assert_eq!(settings.source_lang, LanguageCode::french());
         assert_eq!(settings.target_lang, LanguageCode::english());
         assert_eq!(settings.hotkey, "Ctrl+Alt+T");
+        assert_eq!(settings.ocr_hotkey, "Ctrl+Alt+O");
         assert_eq!(settings.gemini_model, "gemini-4-hydrogen");
         assert_eq!(settings.groq_model, "qwen/qwen3.8-27b");
         assert_eq!(settings.max_selection_chars, 1_500);

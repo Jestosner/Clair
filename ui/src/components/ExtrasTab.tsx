@@ -1,13 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  Check,
-  ChevronDown,
-  Download,
-  Loader2,
-  ScanText,
-  Trash2,
-  Volume2,
-} from "lucide-react";
+import { ChevronDown, Download, Loader2, Trash2 } from "lucide-react";
 
 import { clairApi, parseCommandError } from "../lib/api";
 import type {
@@ -21,18 +13,23 @@ function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatCacheSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return formatMegabytes(bytes);
+  }
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
 export function ExtrasTab() {
   const [audioStatus, setAudioStatus] = useState<AudioStatus | null>(null);
   const [ocrStatus, setOcrStatus] = useState<OcrStatus | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Offline neural voice installer state
   const [selectedVoiceLang, setSelectedVoiceLang] = useState("fr");
   const [installingVoice, setInstallingVoice] = useState(false);
   const [removingVoice, setRemovingVoice] = useState(false);
   const [voiceProgress, setVoiceProgress] = useState<VoiceInstallProgress | null>(null);
 
-  // Local Screen OCR language pack installer state
   const [installingOcrLang, setInstallingOcrLang] = useState<string | null>(null);
   const [removingOcrLang, setRemovingOcrLang] = useState<string | null>(null);
   const [clearingOcr, setClearingOcr] = useState(false);
@@ -89,7 +86,7 @@ export function ExtrasTab() {
     try {
       const nextCache = await clairApi.clearAudioCache();
       setAudioStatus((prev) => (prev ? { ...prev, cache: nextCache } : null));
-      setNotice({ kind: "ok", text: "Cleared local pronunciation audio cache." });
+      setNotice({ kind: "ok", text: "Audio cache cleared." });
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
     }
@@ -100,7 +97,7 @@ export function ExtrasTab() {
     setInstallingVoice(true);
     setVoiceProgress({
       lang: selectedVoiceLang,
-      stage: "Preparing download…",
+      stage: "Preparing…",
       downloadedBytes: 0,
       totalBytes: null,
       percent: 2,
@@ -114,7 +111,7 @@ export function ExtrasTab() {
       );
       setNotice({
         kind: "ok",
-        text: `${installedEntry?.label ?? selectedVoiceLang.toUpperCase()} offline voice installed and ready.`,
+        text: `${installedEntry?.label ?? selectedVoiceLang.toUpperCase()} voice installed.`,
       });
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
@@ -131,7 +128,7 @@ export function ExtrasTab() {
     try {
       const updated = await clairApi.removeVoiceModel(lang);
       setAudioStatus(updated);
-      setNotice({ kind: "ok", text: `Removed offline voice (${lang.toUpperCase()}).` });
+      setNotice({ kind: "ok", text: `Removed ${lang.toUpperCase()} voice.` });
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
     } finally {
@@ -146,7 +143,7 @@ export function ExtrasTab() {
     setInstallingOcrLang(langId);
     setOcrProgress({
       lang: langId,
-      stage: `Preparing ${label} OCR download…`,
+      stage: `Preparing ${label}…`,
       downloadedBytes: 0,
       totalBytes: null,
       percent: 2,
@@ -155,10 +152,7 @@ export function ExtrasTab() {
     try {
       const updated = await clairApi.installOcrLanguage(langId);
       setOcrStatus(updated);
-      setNotice({
-        kind: "ok",
-        text: `${label} OCR pack installed and ready offline.`,
-      });
+      setNotice({ kind: "ok", text: `${label} OCR installed.` });
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
     } finally {
@@ -174,7 +168,7 @@ export function ExtrasTab() {
     try {
       const updated = await clairApi.removeOcrLanguage(langId);
       setOcrStatus(updated);
-      setNotice({ kind: "ok", text: `Removed ${label} OCR pack.` });
+      setNotice({ kind: "ok", text: `Removed ${label} OCR.` });
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
     } finally {
@@ -192,8 +186,8 @@ export function ExtrasTab() {
       setNotice({
         kind: "ok",
         text: result.runtimeLockedUntilRestart
-          ? "Removed all OCR packs. Restart Clair to also remove the loaded OCR runtime."
-          : "Removed all local OCR packs and runtime files.",
+          ? "OCR packs removed. Restart Clair to delete the loaded runtime."
+          : "OCR packs and runtime removed.",
       });
     } catch (err) {
       setNotice({ kind: "err", text: parseCommandError(err).message });
@@ -223,7 +217,7 @@ export function ExtrasTab() {
   const ocrActive = ocrEngineReady && installedOcrCount > 0;
   const ocrNeedsEngineOnly = !ocrEngineReady && installedOcrCount > 0;
   const ocrDiskLabel =
-    ocrStatus && ocrStatus.installedBytes > 0 ? formatMegabytes(ocrStatus.installedBytes) : "0 MB";
+    ocrStatus && ocrStatus.installedBytes > 0 ? formatMegabytes(ocrStatus.installedBytes) : "";
 
   return (
     <div className="flex flex-col gap-[12px] px-[40px] pt-[2px] pb-[28px]">
@@ -234,6 +228,7 @@ export function ExtrasTab() {
         </h1>
         {notice && (
           <span
+            aria-live="polite"
             className={`max-w-[400px] shrink-0 truncate rounded-[6px] px-[10px] py-[4px] text-[11px] font-medium ${
               notice.kind === "ok"
                 ? "bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
@@ -246,36 +241,32 @@ export function ExtrasTab() {
         )}
       </div>
 
-      {/* 1. SCREEN OCR LANGUAGES */}
-      <section className="flex flex-col gap-[10px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
+      {/* Screen OCR */}
+      <section className="flex flex-col gap-[8px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
         <div className="flex flex-wrap items-center justify-between gap-[8px]">
-          <div className="flex items-center gap-[6px]">
-            <ScanText className="size-[13px] text-[var(--clair-text-brand)]" />
-            <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
-              SCREEN OCR LANGUAGES
-            </h2>
-          </div>
-          <div className="flex items-center gap-[6px]">
+          <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
+            Screen OCR
+          </h2>
+          <div className="flex items-center gap-[8px]">
             <span
-              className={`rounded-[6px] px-[8px] py-[2px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-primary)] ${
+              className={`rounded-[6px] px-[8px] py-[2px] text-[11px] font-medium leading-[15px] tabular-nums ${
                 ocrActive
-                  ? "bg-[var(--clair-bg-emerald-soft)]"
-                  : "bg-[var(--clair-bg-saffron-soft)]"
+                  ? "bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
+                  : "bg-[var(--clair-bg-saffron-soft)] text-[var(--clair-text-saffron)]"
               }`}
             >
               {ocrActive
-                ? `${installedOcrCount} ${installedOcrCount === 1 ? "pack" : "packs"} ready · ${ocrDiskLabel}`
+                ? `${installedOcrCount} installed (${ocrDiskLabel})`
                 : ocrNeedsEngineOnly
-                  ? `Runtime needed · ${ocrDiskLabel}`
-                  : "Not installed · 0 MB"}
+                  ? `Runtime missing (${ocrDiskLabel})`
+                  : "Not installed"}
             </span>
             {ocrStatus && ocrStatus.installedBytes > 0 && (
               <button
                 type="button"
                 disabled={ocrBusy}
                 onClick={() => void handleClearAllOcr()}
-                title="Remove all downloaded OCR language packs and runtime files"
-                className="rounded-[6px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[8px] py-[2px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-secondary)] transition-colors hover:border-[var(--clair-border-rose)] hover:text-[var(--clair-text-rose)] disabled:opacity-45"
+                className="rounded-[6px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[8px] py-[2px] text-[11px] font-medium leading-[15px] text-[var(--clair-text-secondary)] transition-colors hover:border-[var(--clair-border-rose)] hover:text-[var(--clair-text-rose)] disabled:opacity-45"
               >
                 {clearingOcr ? "Removing…" : "Remove all"}
               </button>
@@ -283,11 +274,10 @@ export function ExtrasTab() {
           </div>
         </div>
 
-        {/* Recovery action if packs exist on disk without the shared runtime/detector */}
         {ocrNeedsEngineOnly && availableOcrLanguages.length > 0 && (
-          <div className="flex items-center justify-between gap-[10px] rounded-[10px] border border-[var(--clair-border-saffron)] bg-[var(--clair-bg-saffron-soft)] px-[12px] py-[8px]">
-            <span className="text-[11px] font-medium text-[var(--clair-text-saffron)]">
-              OCR runtime (~12 MB) required
+          <div className="flex items-center justify-between gap-[10px] rounded-[10px] bg-[var(--clair-bg-saffron-soft)] px-[12px] py-[8px]">
+            <span className="text-[12px] font-medium text-[var(--clair-text-saffron)]">
+              OCR runtime missing (~12 MB).
             </span>
             <button
               type="button"
@@ -307,16 +297,15 @@ export function ExtrasTab() {
           </div>
         )}
 
-        {/* Live OCR Download Progress Bar */}
         {installingOcrLang && ocrProgress && (
-          <div className="flex flex-col gap-[4px] rounded-[10px] border border-[var(--clair-border-brand)] bg-[var(--clair-bg-brand-soft)]/55 px-[12px] py-[8px]">
-            <div className="flex items-center justify-between text-[10px] font-medium leading-[14px] text-[var(--clair-text-secondary)]">
+          <div className="flex flex-col gap-[4px] py-[2px]">
+            <div className="flex items-center justify-between text-[11px] font-medium leading-[15px] text-[var(--clair-text-secondary)]">
               <span>{ocrProgress.stage}</span>
               <span className="tabular-nums">
                 {ocrProgress.totalBytes
-                  ? `${formatMegabytes(ocrProgress.downloadedBytes)} / ${formatMegabytes(ocrProgress.totalBytes)} · `
+                  ? `${formatMegabytes(ocrProgress.downloadedBytes)} / ${formatMegabytes(ocrProgress.totalBytes)} `
                   : ""}
-                {ocrProgress.percent}%
+                ({ocrProgress.percent}%)
               </span>
             </div>
             <div className="h-[6px] w-full overflow-hidden rounded-full bg-[var(--clair-bg-subtle)]">
@@ -328,26 +317,24 @@ export function ExtrasTab() {
           </div>
         )}
 
-        {/* Compact Per-Script OCR Language List */}
-        <div className="divide-y divide-[var(--clair-border-subtle)] overflow-hidden rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-canvas)]/45">
+        <div className="divide-y divide-[var(--clair-border-subtle)]">
           {availableOcrLanguages.map((pack) => {
             const isInstallingThis = installingOcrLang === pack.id;
             const isRemovingThis = removingOcrLang === pack.id;
             return (
               <div
                 key={pack.id}
-                className="flex items-center justify-between gap-[12px] px-[12px] py-[8px]"
+                className="flex items-center justify-between gap-[12px] py-[8px] first:pt-[4px] last:pb-[2px]"
               >
-                <div className="flex min-w-0 flex-wrap items-center gap-[6px]">
-                  <span className="text-[12.5px] font-semibold leading-[17px] text-[var(--clair-text-primary)]">
+                <div className="flex min-w-0 flex-wrap items-center gap-[8px]">
+                  <span className="text-[12.5px] font-medium leading-[18px] text-[var(--clair-text-primary)]">
                     {pack.label}
                   </span>
-                  <span className="text-[10px] font-medium leading-[14px] text-[var(--clair-text-muted)]">
+                  <span className="text-[11px] leading-[15px] text-[var(--clair-text-muted)] tabular-nums">
                     ~{pack.sizeMb} MB
                   </span>
                   {pack.installed && (
-                    <span className="inline-flex items-center gap-[3px] rounded-[5px] bg-[var(--clair-bg-emerald-soft)] px-[6px] py-[1px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-emerald)]">
-                      <Check className="size-[10px]" />
+                    <span className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-emerald)]">
                       Installed
                     </span>
                   )}
@@ -388,28 +375,23 @@ export function ExtrasTab() {
         </div>
       </section>
 
-      {/* 2. HUMAN PRONUNCIATION & OFFLINE VOICE */}
+      {/* Offline voices */}
       <section className="flex flex-col gap-[10px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
         <div className="flex flex-wrap items-center justify-between gap-[8px]">
-          <div className="flex items-center gap-[6px]">
-            <Volume2 className="size-[13px] text-[var(--clair-text-brand)]" />
-            <h2 className="text-[11px] font-semibold leading-[15px] tracking-[0.7px] text-[var(--clair-text-muted)] uppercase">
-              HUMAN PRONUNCIATION &amp; OFFLINE VOICE
-            </h2>
-          </div>
-          <div className="flex items-center gap-[6px]">
+          <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
+            Offline voices
+          </h2>
+          <div className="flex items-center gap-[8px]">
             <span
-              className={`rounded-[6px] px-[8px] py-[2px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-primary)] ${
+              className={`rounded-[6px] px-[8px] py-[2px] text-[11px] font-medium leading-[15px] tabular-nums ${
                 piperActive
-                  ? "bg-[var(--clair-bg-emerald-soft)]"
-                  : "bg-[var(--clair-bg-saffron-soft)]"
+                  ? "bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
+                  : "bg-[var(--clair-bg-saffron-soft)] text-[var(--clair-text-saffron)]"
               }`}
             >
               {piperActive
-                ? `${audioStatus?.piper.installedVoices.length ?? 1} offline ${
-                    (audioStatus?.piper.installedVoices.length ?? 1) === 1 ? "voice" : "voices"
-                  } ready`
-                : "Offline voice: Not installed"}
+                ? `${audioStatus?.piper.installedVoices.length ?? 1} installed`
+                : "None installed"}
             </span>
             <button
               type="button"
@@ -417,21 +399,20 @@ export function ExtrasTab() {
               onClick={() => void handleClearAudioCache()}
               title={
                 audioStatus
-                  ? `${audioStatus.cache.clipCount} cached clips (${(audioStatus.cache.totalBytes / 1024).toFixed(1)} KB)`
-                  : "Clear cached pronunciation audio"
+                  ? `${audioStatus.cache.clipCount} cached clips (${formatCacheSize(audioStatus.cache.totalBytes)})`
+                  : undefined
               }
-              className="rounded-[6px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[8px] py-[2px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-secondary)] transition-colors hover:border-[var(--clair-border-rose)] hover:text-[var(--clair-text-rose)] disabled:opacity-45"
+              className="rounded-[6px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[8px] py-[2px] text-[11px] font-medium leading-[15px] text-[var(--clair-text-secondary)] transition-colors hover:border-[var(--clair-border-rose)] hover:text-[var(--clair-text-rose)] disabled:opacity-45"
             >
-              Clear cache
+              Clear audio cache
             </button>
           </div>
         </div>
 
-        {/* One-Click Voice Picker + Install / Remove Action */}
         <div className="flex items-center gap-[8px]">
           <div className="relative h-[38px] min-w-0 flex-1">
             <select
-              aria-label="Offline neural voice language"
+              aria-label="Offline voice language"
               value={selectedVoiceLang}
               disabled={installingVoice}
               onChange={(e) => setSelectedVoiceLang(e.target.value)}
@@ -439,7 +420,7 @@ export function ExtrasTab() {
             >
               {availableVoices.map((voice) => (
                 <option key={voice.lang} value={voice.lang}>
-                  {voice.label} · ~{voice.sizeMb} MB{voice.installed ? " ✓ Installed" : ""}
+                  {voice.label} (~{voice.sizeMb} MB)
                 </option>
               ))}
             </select>
@@ -468,21 +449,20 @@ export function ExtrasTab() {
               ) : (
                 <Download className="size-[13px]" />
               )}
-              {installingVoice ? "Installing…" : "Download voice"}
+              {installingVoice ? "Installing…" : "Download"}
             </button>
           )}
         </div>
 
-        {/* Live Download Progress Bar */}
         {installingVoice && voiceProgress && (
-          <div className="flex flex-col gap-[4px] pt-[2px]">
-            <div className="flex items-center justify-between text-[10px] font-medium leading-[14px] text-[var(--clair-text-secondary)]">
+          <div className="flex flex-col gap-[4px] py-[2px]">
+            <div className="flex items-center justify-between text-[11px] font-medium leading-[15px] text-[var(--clair-text-secondary)]">
               <span>{voiceProgress.stage}</span>
               <span className="tabular-nums">
                 {voiceProgress.totalBytes
-                  ? `${formatMegabytes(voiceProgress.downloadedBytes)} / ${formatMegabytes(voiceProgress.totalBytes)} · `
+                  ? `${formatMegabytes(voiceProgress.downloadedBytes)} / ${formatMegabytes(voiceProgress.totalBytes)} `
                   : ""}
-                {voiceProgress.percent}%
+                ({voiceProgress.percent}%)
               </span>
             </div>
             <div className="h-[6px] w-full overflow-hidden rounded-full bg-[var(--clair-bg-subtle)]">
@@ -494,19 +474,10 @@ export function ExtrasTab() {
           </div>
         )}
 
-        {/* Installed Voice Pills */}
         {installedCatalogVoices.length > 0 && (
-          <div className="flex flex-wrap items-center gap-[6px] pt-[2px]">
-            {installedCatalogVoices.map((voice) => (
-              <span
-                key={voice.lang}
-                className="inline-flex items-center gap-[4px] rounded-[6px] bg-[var(--clair-bg-emerald-soft)] px-[8px] py-[2px] text-[10px] font-medium leading-[14px] text-[var(--clair-text-emerald)]"
-              >
-                <Check className="size-[10px]" />
-                {voice.label}
-              </span>
-            ))}
-          </div>
+          <p className="text-[11px] leading-[15px] text-[var(--clair-text-muted)]">
+            Installed: {installedCatalogVoices.map((v) => v.label).join(", ")}
+          </p>
         )}
       </section>
     </div>

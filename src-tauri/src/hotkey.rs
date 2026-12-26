@@ -6,61 +6,157 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tracing::{info, warn};
 
+use crate::commands;
 use crate::error::CommandError;
 use crate::service::{LookupOptions, perform_lookup};
-use crate::state::{AppState, LookupSnapshot};
+use crate::state::{AppState, LookupSnapshot, ShortcutAction};
 use crate::windows;
 
 pub const EVENT_LOOKUP_UPDATED: &str = "clair://lookup-updated";
 
-/// Initializes the Tauri global-shortcut plugin and registers the configured hotkey.
-pub fn setup_global_hotkey<R: Runtime>(
-    app: &AppHandle<R>,
-    hotkey_str: &str,
+/// Initializes the Tauri global-shortcut plugin and registers the lookup and Screen OCR hotkeys.
+pub fn setup_global_hotkeys(
+    app: &AppHandle,
+    lookup_hotkey: &str,
+    ocr_hotkey: &str,
 ) -> Result<(), CoreError> {
     app.plugin(
         tauri_plugin_global_shortcut::Builder::new()
-            .with_handler(|app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    trigger_selection_lookup(app.clone());
+            .with_handler(|app, shortcut, event| {
+                if event.state() != ShortcutState::Pressed {
+                    return;
+                }
+                let action = app.state::<AppState>().shortcut_action(shortcut);
+                match action {
+                    Some(ShortcutAction::Lookup) => {
+                        trigger_selection_lookup(app.clone());
+                    }
+                    Some(ShortcutAction::Ocr) => {
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(err) = commands::launch_screen_ocr(handle).await {
+                                warn!(error = %err.message, "Screen OCR hotkey failed to start");
+                            }
+                        });
+                    }
+                    None => {}
                 }
             })
             .build(),
     )
     .map_err(|err| CoreError::Platform(format!("failed to init global shortcut plugin: {err}")))?;
 
-    register_hotkey(app, hotkey_str, None)
+    register_hotkeys(app, lookup_hotkey, ocr_hotkey, None, None)
 }
 
-/// Unregisters any previous global shortcut and binds `hotkey_str` (e.g. `"Ctrl+Alt+T"`).
-/// If registration fails and `fallback_hotkey` is provided, automatically rolls back to it.
-pub fn register_hotkey<R: Runtime>(
+/// Validates and registers the lookup shortcut (required) and Screen OCR shortcut (empty disables).
+/// Rolls back to the fallback pair if registration fails during a live Settings update.
+pub fn register_hotkeys<R: Runtime>(
     app: &AppHandle<R>,
-    hotkey_str: &str,
-    fallback_hotkey: Option<&str>,
+    lookup_hotkey: &str,
+    ocr_hotkey: &str,
+    fallback_lookup: Option<&str>,
+    fallback_ocr: Option<&str>,
 ) -> Result<(), CoreError> {
-    let normalized = normalize_shortcut_syntax(hotkey_str);
-    let shortcut = Shortcut::from_str(&normalized).map_err(|err| {
-        CoreError::Platform(format!(
-            "invalid hotkey '{hotkey_str}' (try e.g. 'Ctrl+Alt+T'): {err}"
-        ))
-    })?;
+    let (lookup_shortcut, ocr_shortcut) = validate_hotkey_pair(lookup_hotkey, ocr_hotkey)?;
 
     let manager = app.global_shortcut();
     let _ = manager.unregister_all();
-    if let Err(err) = manager.register(shortcut) {
-        if let Some(prev) = fallback_hotkey
-            && let Ok(prev_shortcut) = Shortcut::from_str(&normalize_shortcut_syntax(prev))
-        {
-            let _ = manager.register(prev_shortcut);
-        }
+
+    if let Err(err) = manager.register(lookup_shortcut) {
+        let (restored_lookup, restored_ocr) =
+            rollback_hotkeys(manager, fallback_lookup, fallback_ocr);
+        set_state_shortcuts(app, restored_lookup, restored_ocr);
         return Err(CoreError::Platform(format!(
-            "could not register global hotkey '{hotkey_str}' (another app may own it): {err}"
+            "could not register lookup hotkey '{lookup_hotkey}' (another app may own it): {err}"
         )));
     }
 
-    info!(hotkey = %hotkey_str, "registered global lookup shortcut");
+    if let Some(ocr_sc) = ocr_shortcut
+        && let Err(err) = manager.register(ocr_sc)
+    {
+        if fallback_lookup.is_some() {
+            let _ = manager.unregister_all();
+            let (restored_lookup, restored_ocr) =
+                rollback_hotkeys(manager, fallback_lookup, fallback_ocr);
+            set_state_shortcuts(app, restored_lookup, restored_ocr);
+        } else {
+            set_state_shortcuts(app, Some(lookup_shortcut), None);
+        }
+        return Err(CoreError::Platform(format!(
+            "could not register Screen OCR hotkey '{ocr_hotkey}' (another app may own it): {err}"
+        )));
+    }
+
+    set_state_shortcuts(app, Some(lookup_shortcut), ocr_shortcut);
+    info!(
+        lookup_hotkey = %lookup_hotkey,
+        ocr_hotkey = %ocr_hotkey,
+        "registered global shortcuts"
+    );
     Ok(())
+}
+
+fn set_state_shortcuts<R: Runtime>(
+    app: &AppHandle<R>,
+    lookup: Option<Shortcut>,
+    ocr: Option<Shortcut>,
+) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.set_registered_shortcuts(lookup, ocr);
+    }
+}
+
+fn rollback_hotkeys<R: Runtime>(
+    manager: &tauri_plugin_global_shortcut::GlobalShortcut<R>,
+    fallback_lookup: Option<&str>,
+    fallback_ocr: Option<&str>,
+) -> (Option<Shortcut>, Option<Shortcut>) {
+    let restored_lookup = fallback_lookup
+        .and_then(|raw| parse_shortcut(raw, "lookup").ok())
+        .filter(|sc| manager.register(*sc).is_ok());
+    let restored_ocr = fallback_ocr
+        .filter(|raw| !raw.trim().is_empty())
+        .and_then(|raw| parse_shortcut(raw, "Screen OCR").ok())
+        .filter(|sc| Some(*sc) != restored_lookup && manager.register(*sc).is_ok());
+    (restored_lookup, restored_ocr)
+}
+
+fn validate_hotkey_pair(
+    lookup_str: &str,
+    ocr_str: &str,
+) -> Result<(Shortcut, Option<Shortcut>), CoreError> {
+    let lookup_trimmed = lookup_str.trim();
+    if lookup_trimmed.is_empty() {
+        return Err(CoreError::Platform(
+            "Lookup hotkey cannot be empty (try e.g. 'Ctrl+Alt+T').".to_owned(),
+        ));
+    }
+    let lookup = parse_shortcut(lookup_trimmed, "lookup")?;
+
+    let ocr_trimmed = ocr_str.trim();
+    let ocr = if ocr_trimmed.is_empty() {
+        None
+    } else {
+        let sc = parse_shortcut(ocr_trimmed, "Screen OCR")?;
+        if sc == lookup {
+            return Err(CoreError::Platform(
+                "Lookup and Screen OCR hotkeys cannot be the same.".to_owned(),
+            ));
+        }
+        Some(sc)
+    };
+
+    Ok((lookup, ocr))
+}
+
+fn parse_shortcut(raw: &str, label: &str) -> Result<Shortcut, CoreError> {
+    let normalized = normalize_shortcut_syntax(raw);
+    Shortcut::from_str(&normalized).map_err(|err| {
+        CoreError::Platform(format!(
+            "invalid {label} hotkey '{raw}' (try e.g. 'Ctrl+Alt+T'): {err}"
+        ))
+    })
 }
 
 const HOTKEY_DEBOUNCE: Duration = Duration::from_millis(350);
@@ -210,5 +306,20 @@ mod tests {
             normalize_shortcut_syntax(" alt + shift + d "),
             "Alt+Shift+D"
         );
+    }
+
+    #[test]
+    fn validates_lookup_and_ocr_hotkey_pair() {
+        let (lookup, ocr) =
+            validate_hotkey_pair("Ctrl+Alt+T", "Ctrl+Alt+O").expect("valid distinct pair");
+        assert_ne!(Some(lookup), ocr);
+        assert!(ocr.is_some());
+
+        let (_, disabled_ocr) = validate_hotkey_pair("Ctrl+Alt+T", "   ").expect("empty disables");
+        assert!(disabled_ocr.is_none());
+
+        assert!(validate_hotkey_pair("Ctrl+Alt+T", "control + alt + t").is_err());
+        assert!(validate_hotkey_pair("", "Ctrl+Alt+O").is_err());
+        assert!(validate_hotkey_pair("Ctrl+Alt+T", "NotAKey+???").is_err());
     }
 }
