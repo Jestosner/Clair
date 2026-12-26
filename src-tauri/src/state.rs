@@ -94,6 +94,7 @@ pub struct AppState {
     pub provider_cooldowns: ProviderCooldowns,
     popup_pinned: AtomicBool,
     popup_idle_gen: AtomicU64,
+    popup_focus_guard_until: Mutex<Option<Instant>>,
     lookup_capture_active: AtomicBool,
     last_hotkey_at: Mutex<Option<Instant>>,
     ocr_capture_active: AtomicBool,
@@ -142,6 +143,7 @@ impl AppState {
             provider_cooldowns: ProviderCooldowns::new(),
             popup_pinned: AtomicBool::new(false),
             popup_idle_gen: AtomicU64::new(0),
+            popup_focus_guard_until: Mutex::new(None),
             lookup_capture_active: AtomicBool::new(false),
             last_hotkey_at: Mutex::new(None),
             ocr_capture_active: AtomicBool::new(false),
@@ -299,6 +301,42 @@ impl AppState {
         self.popup_idle_gen.load(Ordering::Acquire)
     }
 
+    /// Suppresses transient `WindowEvent::Focused(false)` auto-hide events on the Lookup Popup
+    /// for `duration` while `WebView2` initializes or focus settles on Windows.
+    pub fn arm_popup_focus_guard(&self, duration: Duration) {
+        let deadline = Instant::now() + duration;
+        if let Ok(mut guard) = self.popup_focus_guard_until.lock() {
+            let next = match *guard {
+                Some(existing) if existing > deadline => existing,
+                _ => deadline,
+            };
+            *guard = Some(next);
+        }
+    }
+
+    /// Returns `true` if a post-show focus-loss grace window is still active for the popup.
+    #[must_use]
+    pub fn is_popup_focus_guard_active(&self) -> bool {
+        let Ok(mut guard) = self.popup_focus_guard_until.lock() else {
+            return false;
+        };
+        let Some(deadline) = *guard else {
+            return false;
+        };
+        if Instant::now() < deadline {
+            true
+        } else {
+            *guard = None;
+            false
+        }
+    }
+
+    pub fn clear_popup_focus_guard(&self) {
+        if let Ok(mut guard) = self.popup_focus_guard_until.lock() {
+            *guard = None;
+        }
+    }
+
     #[must_use]
     pub fn get_latest_lookup(&self) -> LookupSnapshot {
         self.latest_lookup
@@ -380,4 +418,84 @@ fn try_begin_debounced_flag<'a>(
         *guard = Some(now);
     }
     Some(FlagGuard(flag))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use clair_audio::AudioService;
+    use clair_core::{CapturedSelection, CoreError, FsrsScheduler, SecretStore, SelectionCapturer};
+    use clair_ocr::LocalOcrService;
+    use clair_storage_sqlite::SqliteStorage;
+
+    use super::*;
+
+    struct DummyCapturer;
+    impl SelectionCapturer for DummyCapturer {
+        fn capture_selection(&self, _max_chars: usize) -> Result<CapturedSelection, CoreError> {
+            Err(CoreError::EmptySelection)
+        }
+    }
+
+    struct EmptySecretStore;
+    impl SecretStore for EmptySecretStore {
+        fn get_secret(&self, _key: &str) -> Result<Option<String>, CoreError> {
+            Ok(None)
+        }
+        fn set_secret(&self, _key: &str, _value: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn delete_secret(&self, _key: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    fn make_test_state() -> AppState {
+        let storage = Arc::new(SqliteStorage::open_in_memory().expect("in-memory sqlite"));
+        let audio = Arc::new(
+            AudioService::new(
+                std::env::temp_dir().join("clair-state-test-audio"),
+                std::env::temp_dir().join("clair-state-test-voices"),
+            )
+            .expect("audio service"),
+        );
+        let ocr = Arc::new(LocalOcrService::new(
+            std::env::temp_dir().join("clair-state-test-ocr"),
+        ));
+        AppState::new(
+            storage,
+            Arc::new(FsrsScheduler::new()),
+            Arc::new(DummyCapturer),
+            Arc::new(EmptySecretStore),
+            audio,
+            ocr,
+        )
+    }
+
+    #[test]
+    fn popup_focus_guard_arms_preserves_longer_deadline_and_clears() {
+        let state = make_test_state();
+        assert!(!state.is_popup_focus_guard_active());
+
+        state.arm_popup_focus_guard(Duration::from_millis(200));
+        assert!(state.is_popup_focus_guard_active());
+
+        // Arming a shorter duration must not shorten an already-active longer deadline.
+        state.arm_popup_focus_guard(Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(15));
+        assert!(state.is_popup_focus_guard_active());
+
+        state.clear_popup_focus_guard();
+        assert!(!state.is_popup_focus_guard_active());
+    }
+
+    #[test]
+    fn popup_focus_guard_expires_cleanly() {
+        let state = make_test_state();
+        state.arm_popup_focus_guard(Duration::from_millis(15));
+        assert!(state.is_popup_focus_guard_active());
+        std::thread::sleep(Duration::from_millis(25));
+        assert!(!state.is_popup_focus_guard_active());
+    }
 }
