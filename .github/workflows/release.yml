@@ -84,18 +84,12 @@ jobs:
             - **`Clair_*_x64-setup.exe`**: Per-user NSIS installer (no admin prompt required, Start Menu & Desktop shortcuts, clean Windows Apps uninstaller with optional **"Delete app data"** cleanup).
             - **`Clair_*_x64_en-US.msi`**: Standard Windows MSI package.
 
-            ### Added
-            - Dedicated Screen OCR global hotkey (`Ctrl+Alt+O`, configurable in **Settings** or blank to disable) with 350ms debounce and lookup/OCR collision validation.
-            - Multi-tag support on flashcards via SQLite migration v4 (`tags_json`), tag filtering in **Deck** and **Review**, tag entry in the Popup Save drawer and Edit modal, and custom tags in Anki CSV export.
-            - Consecutive-day study streak calculation in `study_stats`, with `today` and `streak` counters shown in **Review**.
-            - Inline edit modal (with `Esc` handling and paused review shortcuts) and 2-click delete directly inside **Review**.
-            - Dismissible, live-checked first-run onboarding checklist in **Review** (auto-hides once an API key is saved and a first lookup exists).
-            - Pull request template (`.github/pull_request_template.md`) and `workflow_dispatch` branch guard for releases.
+            ### Fixed
+            - Fixed Lookup Popup failing to appear on the first press of the lookup or Screen OCR hotkeys (or after 45 s idle popup eviction) by adding a brief post-show focus-loss grace guard and one-shot cold refocus.
+            - Preserved Windows foreground focus during Screen OCR handoff by showing and focusing the Lookup Popup before destroying or closing the OCR overlay.
+            - Hardened Windows `Ctrl+C` modifier release (`VK_LCONTROL` / `VK_RCONTROL`, extended key flags, and 30 ms settle delay) when capturing highlighted text from global hotkeys.
 
-            ### Changed
-            - Cleaned up **Settings** and **Extras** copy and layout (sentence-case headings, 3-column shortcut row, flattened OCR pack list, removed redundant metadata and duplicate confirmations).
-            - Active lookup and Screen OCR shortcuts now appear in the system tray menu and Lookup Popup OCR prompts.
-            - CI now sets `permissions: contents: read`, adds `workflow_dispatch`, and cancels superseded PR runs via concurrency groups.
-            - Existing `v1.1.2` settings JSON and tagless backup bundles remain backwards-compatible without manual migration.
+            ### Improved
+            - Skipped the 140 ms DWM hide delay when launching Screen OCR while the Lookup Popup is already hidden.
           releaseDraft: false
           prerelease: false
