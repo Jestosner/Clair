@@ -68,6 +68,12 @@ Workspace Crates (crates/)
 - **Multi-language ready:** Always preserve `(source_lang, target_lang)` pairs rather than hardcoding French/English.
 - **Context hygiene:** Never read `target/`, `Cargo.lock`, `ui/node_modules/`, `ui/dist/`, or `src-tauri/gen/` unless explicitly debugging a build/dependency issue. Search by symbol and read targeted line ranges.
 
+## Git & PR Workflow
+
+- **Never push features or bugfixes directly to `main`.** Branch from `main` using `feat/<short-name>` or `fix/<short-name>`, run the verification bar below, commit, and push the branch for PR review and merge into `main`.
+- **CI:** `.github/workflows/ci.yml` runs on every PR targeting `main` (and post-merge on `main`), cancelling superseded PR runs automatically via concurrency groups.
+- **Releases:** Merge the version-bump PR into `main` first; only cut `v*` tags or run manual release dispatches from `main`.
+
 ## Verification Commands
 
 **Targeted (fast, use while iterating):**
