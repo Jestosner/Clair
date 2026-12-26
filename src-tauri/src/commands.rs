@@ -1195,12 +1195,19 @@ pub async fn launch_screen_ocr(app: AppHandle) -> Result<(), CommandError> {
         return Ok(());
     };
 
-    if let Some(popup) = app.get_webview_window("popup") {
+    let mut hid_popup = false;
+    if let Some(popup) = app.get_webview_window("popup")
+        && popup.is_visible().unwrap_or(false)
+    {
+        state.clear_popup_focus_guard();
         let _ = popup.hide();
+        hid_popup = true;
     }
 
     // Allow Windows DWM to finish hiding the popup before snapping the screen buffer.
-    tokio::time::sleep(Duration::from_millis(140)).await;
+    if hid_popup {
+        tokio::time::sleep(Duration::from_millis(140)).await;
+    }
 
     let session = tauri::async_runtime::spawn_blocking(|| -> Result<OcrSession, CoreError> {
         let monitor = capture_active_monitor()?;
@@ -1240,6 +1247,7 @@ pub async fn launch_screen_ocr(app: AppHandle) -> Result<(), CommandError> {
             .resizable(false)
             .shadow(false)
             .visible(false)
+            .focused(false)
             .build()
             .map_err(|err| {
                 CommandError::internal(format!("failed to create Screen OCR overlay: {err}"))
@@ -1272,13 +1280,14 @@ pub fn get_ocr_screenshot(state: State<'_, AppState>) -> Option<OcrPreviewPayloa
 #[tauri::command]
 pub fn cancel_screen_ocr(app: AppHandle, state: State<'_, AppState>) {
     state.set_ocr_session(None);
-    if let Some(overlay) = app.get_webview_window("ocr") {
-        let _ = overlay.close();
-    }
     if let Some(popup) = app.get_webview_window("popup") {
         let _ = state.bump_popup_idle_gen();
+        state.arm_popup_focus_guard(windows::WARM_POPUP_FOCUS_GUARD);
         let _ = popup.show();
         let _ = popup.set_focus();
+    }
+    if let Some(overlay) = app.get_webview_window("ocr") {
+        let _ = overlay.close();
     }
 }
 
@@ -1291,11 +1300,8 @@ pub async fn submit_ocr_region(
     w_frac: f64,
     h_frac: f64,
 ) -> Result<(), CommandError> {
-    if let Some(overlay) = app.get_webview_window("ocr") {
-        let _ = overlay.destroy();
-    }
-
     let Some(session) = state.take_ocr_session() else {
+        destroy_ocr_overlay(&app);
         return Err(CommandError::internal(
             "Screen OCR session expired. Click Scan screen (OCR) again.",
         ));
@@ -1305,7 +1311,10 @@ pub async fn submit_ocr_region(
         crop_monitor_region(&session.monitor, x_frac, y_frac, w_frac, h_frac)
     })
     .await
-    .map_err(|err| CommandError::internal(format!("image crop task failed: {err}")))?;
+    .map_err(|err| {
+        destroy_ocr_overlay(&app);
+        CommandError::internal(format!("image crop task failed: {err}"))
+    })?;
 
     let region = match crop_res {
         Ok(res) => res,
@@ -1320,9 +1329,13 @@ pub async fn submit_ocr_region(
                 },
             );
             hotkey::show_popup_near(&app, None);
+            destroy_ocr_overlay(&app);
             return Ok(());
         }
-        Err(err) => return Err(CommandError::from(err)),
+        Err(err) => {
+            destroy_ocr_overlay(&app);
+            return Err(CommandError::from(err));
+        }
     };
 
     let target_lang = state
@@ -1344,7 +1357,10 @@ pub async fn submit_ocr_region(
             target_lang: target_lang.clone(),
         },
     );
+    // Show & focus the Lookup Popup BEFORE destroying the OCR overlay so Clair keeps Win32
+    // foreground ownership and transfers focus cleanly without bouncing back to the app below.
     hotkey::show_popup_near(&app, Some((region.anchor_x, region.anchor_y)));
+    destroy_ocr_overlay(&app);
 
     let task_app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -1359,6 +1375,12 @@ pub async fn submit_ocr_region(
     });
 
     Ok(())
+}
+
+fn destroy_ocr_overlay(app: &AppHandle) {
+    if let Some(overlay) = app.get_webview_window("ocr") {
+        let _ = overlay.destroy();
+    }
 }
 
 async fn run_ocr_and_lookup(

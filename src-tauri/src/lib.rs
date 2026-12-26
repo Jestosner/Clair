@@ -249,10 +249,11 @@ fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
         ("ocr", WindowEvent::CloseRequested { .. }) => {
             window.state::<AppState>().set_ocr_session(None);
         }
-        // Clicking outside an unpinned Lookup Popup hides it immediately and destroys it after idle.
+        // Clicking outside an unpinned Lookup Popup hides it immediately and destroys it after idle
+        // (ignoring transient focus bounces right after showing/creating the popup on Windows).
         ("popup", WindowEvent::Focused(false)) => {
             let state = window.state::<AppState>();
-            if !state.is_popup_pinned() {
+            if !state.is_popup_pinned() && !state.is_popup_focus_guard_active() {
                 windows::hide_popup_and_schedule_eviction(window.app_handle());
             }
         }

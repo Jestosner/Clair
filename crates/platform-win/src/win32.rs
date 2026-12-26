@@ -35,8 +35,9 @@ mod imp {
     };
     use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_C, VK_CONTROL,
-        VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+        SendInput, VK_C, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU,
+        VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
@@ -283,16 +284,18 @@ mod imp {
         let release_modifiers = [
             key_event(VK_MENU, KEYEVENTF_KEYUP),
             key_event(VK_LMENU, KEYEVENTF_KEYUP),
-            key_event(VK_RMENU, KEYEVENTF_KEYUP),
+            key_event(VK_RMENU, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY),
             key_event(VK_SHIFT, KEYEVENTF_KEYUP),
             key_event(VK_LSHIFT, KEYEVENTF_KEYUP),
-            key_event(VK_RSHIFT, KEYEVENTF_KEYUP),
-            key_event(VK_LWIN, KEYEVENTF_KEYUP),
-            key_event(VK_RWIN, KEYEVENTF_KEYUP),
+            key_event(VK_RSHIFT, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY),
+            key_event(VK_LWIN, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY),
+            key_event(VK_RWIN, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY),
             key_event(VK_CONTROL, KEYEVENTF_KEYUP),
+            key_event(VK_LCONTROL, KEYEVENTF_KEYUP),
+            key_event(VK_RCONTROL, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY),
         ];
         send_inputs(&release_modifiers)?;
-        thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(30));
 
         let copy_sequence = [
             key_event(VK_CONTROL, 0),

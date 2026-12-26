@@ -26,6 +26,16 @@ use crate::state::AppState;
 /// Grace period before a hidden `popup` window is destroyed so rapid repeat lookups stay instant.
 const POPUP_IDLE_DESTROY_DELAY: Duration = Duration::from_secs(45);
 
+/// Grace period ignoring transient `Focused(false)` focus bounces when a cold `WebView2` popup
+/// first opens on Windows (initial controller creation, foreground transition, or key release).
+const COLD_POPUP_FOCUS_GUARD: Duration = Duration::from_millis(800);
+
+/// Short grace period ignoring transient focus bounces when re-showing an already-warm popup.
+pub(crate) const WARM_POPUP_FOCUS_GUARD: Duration = Duration::from_millis(350);
+
+/// Delay before re-asserting focus once if cold `WebView2` initialization bounced focus away.
+const COLD_POPUP_REFOCUS_DELAY: Duration = Duration::from_millis(180);
+
 /// How long local ONNX OCR sessions stay warm in RAM before automatic eviction.
 const OCR_IDLE_UNLOAD_DELAY: Duration = Duration::from_secs(120);
 
@@ -107,11 +117,14 @@ pub fn show_companion_window_async<R: Runtime>(app: &AppHandle<R>, tab: Option<&
 ///
 /// MUST be called off the Windows UI thread.
 pub fn ensure_popup_window<R: Runtime>(app: &AppHandle<R>, cursor: Option<(i32, i32)>) {
-    if let Some(state) = app.try_state::<AppState>() {
-        let _ = state.bump_popup_idle_gen();
-    }
+    let generation = app
+        .try_state::<AppState>()
+        .map_or(0, |state| state.bump_popup_idle_gen());
 
     if let Some(existing) = app.get_webview_window("popup") {
+        if let Some(state) = app.try_state::<AppState>() {
+            state.arm_popup_focus_guard(WARM_POPUP_FOCUS_GUARD);
+        }
         if let Some((cx, cy)) = cursor {
             position_window_near_cursor(&existing, cx, cy);
         } else if !existing.is_visible().unwrap_or(false) {
@@ -136,10 +149,14 @@ pub fn ensure_popup_window<R: Runtime>(app: &AppHandle<R>, cursor: Option<(i32, 
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(true)
-    .visible(false);
+    .visible(false)
+    .focused(false);
 
     match builder.build() {
         Ok(popup) => {
+            if let Some(state) = app.try_state::<AppState>() {
+                state.arm_popup_focus_guard(COLD_POPUP_FOCUS_GUARD);
+            }
             if let Some((cx, cy)) = cursor {
                 position_window_near_cursor(&popup, cx, cy);
             } else {
@@ -147,11 +164,32 @@ pub fn ensure_popup_window<R: Runtime>(app: &AppHandle<R>, cursor: Option<(i32, 
             }
             let _ = popup.show();
             let _ = popup.set_focus();
+            schedule_cold_popup_refocus(app.clone(), generation);
         }
         Err(err) => {
             warn!(error = %err, "failed creating Lookup Popup window");
         }
     }
+}
+
+/// Re-asserts focus once on a freshly constructed popup if cold `WebView2` startup bounced focus
+/// away, ensuring `Esc` and click-outside dismissal still work reliably.
+fn schedule_cold_popup_refocus<R: Runtime>(app: AppHandle<R>, generation: u64) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(COLD_POPUP_REFOCUS_DELAY).await;
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        if state.current_popup_idle_gen() != generation {
+            return;
+        }
+        if let Some(popup) = app.get_webview_window("popup")
+            && popup.is_visible().unwrap_or(false)
+            && !popup.is_focused().unwrap_or(false)
+        {
+            let _ = popup.set_focus();
+        }
+    });
 }
 
 /// Hides the Lookup Popup immediately and schedules its `WebView2` instance to be destroyed after
@@ -161,6 +199,7 @@ pub fn hide_popup_and_schedule_eviction<R: Runtime>(app: &AppHandle<R>) {
         return;
     };
     state.set_popup_pinned(false);
+    state.clear_popup_focus_guard();
     let generation = state.bump_popup_idle_gen();
 
     if let Some(popup) = app.get_webview_window("popup") {
