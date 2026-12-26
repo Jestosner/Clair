@@ -81,20 +81,21 @@ jobs:
             ## Clair ${{ github.ref_name }} (Windows x64)
 
             ### Recommended Download
-            - **`Clair_*_x64-setup.exe`** — Per-user NSIS installer (no admin prompt required, Start Menu & Desktop shortcuts, clean Windows Apps uninstaller with optional **"Delete app data"** cleanup).
-            - **`Clair_*_x64_en-US.msi`** — Standard Windows MSI package.
+            - **`Clair_*_x64-setup.exe`**: Per-user NSIS installer (no admin prompt required, Start Menu & Desktop shortcuts, clean Windows Apps uninstaller with optional **"Delete app data"** cleanup).
+            - **`Clair_*_x64_en-US.msi`**: Standard Windows MSI package.
 
             ### Added
-            - **JSON backup restore & in-app data reset:** Added **Restore JSON** (preserving full FSRS scheduling state with duplicate detection) and a two-step confirmed **Reset local data** action (optional API key removal) in **Settings**.
-            - **Resilience & security hardening:** XML-fenced prompt inputs against prompt injection, bounded context and follow-up history sliding windows, explicit output token caps across Gemini and Groq, `429` cooldown circuit-breaker, `401` same-family failover short-circuiting, hotkey debounce/concurrency protection, root React `ErrorBoundary`, 5 MB log rotation, and a global panic-to-log hook.
-            - **CI dependency audits:** Added `npm run typecheck`, `npm audit`, and `cargo-audit` to CI.
+            - Dedicated Screen OCR global hotkey (`Ctrl+Alt+O`, configurable in **Settings** or blank to disable) with 350ms debounce and lookup/OCR collision validation.
+            - Multi-tag support on flashcards via SQLite migration v4 (`tags_json`), tag filtering in **Deck** and **Review**, tag entry in the Popup Save drawer and Edit modal, and custom tags in Anki CSV export.
+            - Consecutive-day study streak calculation in `study_stats`, with `today` and `streak` counters shown in **Review**.
+            - Inline edit modal (with `Esc` handling and paused review shortcuts) and 2-click delete directly inside **Review**.
+            - Dismissible, live-checked first-run onboarding checklist in **Review** (auto-hides once an API key is saved and a first lookup exists).
+            - Pull request template (`.github/pull_request_template.md`) and `workflow_dispatch` branch guard for releases.
 
             ### Changed
-            - **Performance & size optimizations:** Shared pooled HTTP/2 client across lookups and update checks, cached Gemini JSON schema (`LazyLock`), SQLite prepared-statement caching with migration v3 and bounded cache/history caps (2,000 / 1,000), 150 MB oldest-first audio disk cache eviction with non-blocking I/O, compact JPEG OCR overlay previews, `panic = "abort"` release profile, window/tab code-splitting, and stripped legacy `.woff` fonts (~425 KB saved).
-            - **UI polish & accessibility:** Added initial loading skeletons to Review, Deck, and History (no empty-state flash), keyboard-accessible Deck rows, modal/accordion ARIA attributes, live notice regions, and cleaned up UI/copy slop.
-            - **Internal cleanup:** Renamed `crates/ai-gemini` to `crates/ai` (splitting out `gemini.rs`), `YouGlishPanel.tsx` to `RealClipsButton.tsx`, and Gemini key IPC commands to match Groq symmetrically; HTTP User-Agents now read the workspace version automatically.
-
-            ### Removed
-            - Removed the redundant `scripts/install-voice.ps1` script (superseded by the 1-click installer in **Extras**).
+            - Cleaned up **Settings** and **Extras** copy and layout (sentence-case headings, 3-column shortcut row, flattened OCR pack list, removed redundant metadata and duplicate confirmations).
+            - Active lookup and Screen OCR shortcuts now appear in the system tray menu and Lookup Popup OCR prompts.
+            - CI now sets `permissions: contents: read`, adds `workflow_dispatch`, and cancels superseded PR runs via concurrency groups.
+            - Existing `v1.1.2` settings JSON and tagless backup bundles remain backwards-compatible without manual migration.
           releaseDraft: false
           prerelease: false
