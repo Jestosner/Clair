@@ -1,4 +1,4 @@
-# Clair (v1.1.2)
+# Clair (v1.2.0)
 
 **Clair** is a local-first Windows desktop background language-context assistant and Anki-style spaced-repetition studio built in **Rust + Tauri v2 + React/TypeScript**.
 
@@ -8,7 +8,7 @@ Started with **French → English**, designed from day one with `(source_lang, t
 
 ---
 
-## Key Features (1.1.2)
+## Key Features (1.2.0)
 
 - **Instant Background Lookup (`Ctrl+Alt+T`):** Runs silently in the Windows system tray as a lightweight single-instance service (~15–25 MB idle RAM with zero background WebView2 processes when windows are closed), with automatic language detection across Latin, Arabic, Japanese, Korean, Chinese, Cyrillic, and more.
 - **100% Local On-Device Screen OCR:** Drag over unselectable text in images, PDFs, videos, or games to recognize text locally on CPU (PaddleOCR PP-OCRv5 mobile ONNX models via dynamically downloaded ONNX Runtime — zero screenshots uploaded to AI APIs, zero installer bloat). Install only the script packs you need (`Latin & European`, `Arabic`, `Chinese & Japanese`, `Cyrillic`, `Korean`) in **Extras**.
@@ -32,7 +32,7 @@ All domain rules sit in pure Rust at the center, while OS APIs, SQLite, HTTP, au
 
 ```text
 french_app/
-├── Cargo.toml                   # Virtual Cargo workspace (v1.1.2) + strict pedantic lints + release profile
+├── Cargo.toml                   # Virtual Cargo workspace (v1.2.0) + strict pedantic lints + release profile
 ├── crates/
 │   ├── audio/                   # Zero-token human audio: bounded disk cache, Wikimedia/Lingua Libre, & Piper ONNX
 │   ├── core/                    # Pure domain models, UTF-8 guardrails, FSRS scheduler, & core traits
