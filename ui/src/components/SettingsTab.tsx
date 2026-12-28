@@ -5,6 +5,8 @@ import { clairApi, downloadTextFile, parseCommandError } from "../lib/api";
 import type { ApiKeyStatus, AppSettings, PrimaryAiProvider } from "../types/clair";
 import { LANGUAGE_OPTIONS } from "../types/clair";
 import { ToggleSwitch } from "./BrandMark";
+import { HotkeyRecorder } from "./HotkeyRecorder";
+import { SectionCard } from "./SectionCard";
 
 const GEMINI_MODEL_PRESETS = [
   "gemini-4-hydrogen",
@@ -29,6 +31,8 @@ function formatGroqModelLabel(modelId: string): string {
   return GROQ_MODEL_LABELS[modelId] ?? modelId;
 }
 
+type RecordingField = "hotkey" | "ocr_hotkey" | null;
+
 export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [keyStatus, setKeyStatus] = useState<ApiKeyStatus | null>(null);
@@ -37,7 +41,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
   const [loadingGroqModels, setLoadingGroqModels] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [groqKeyInput, setGroqKeyInput] = useState("");
-  const [fallbackModelsInput, setFallbackModelsInput] = useState("");
+  const [recordingField, setRecordingField] = useState<RecordingField>(null);
   const [csvDone, setCsvDone] = useState(false);
   const [jsonDone, setJsonDone] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -48,6 +52,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+  const suspendedRef = useRef(false);
 
   const refreshLiveGroqModels = useCallback(async (showFeedback = false) => {
     setLoadingGroqModels(true);
@@ -77,7 +82,6 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
     ])
       .then(([s, k, gk]) => {
         setSettings(s);
-        setFallbackModelsInput(s.gemini_fallback_models.join(", "));
         setKeyStatus(k);
         setGroqKeyStatus(gk);
         setDirty(false);
@@ -90,26 +94,52 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
       });
   }, [refreshLiveGroqModels]);
 
+  useEffect(() => {
+    const shouldSuspend = recordingField !== null;
+    if (shouldSuspend === suspendedRef.current) return;
+    suspendedRef.current = shouldSuspend;
+    void clairApi.setHotkeysSuspended(shouldSuspend).catch(() => {});
+  }, [recordingField]);
+
+  useEffect(() => {
+    const handleWindowBlur = () => {
+      setRecordingField(null);
+    };
+    window.addEventListener("blur", handleWindowBlur);
+    return () => {
+      window.removeEventListener("blur", handleWindowBlur);
+      if (suspendedRef.current) {
+        suspendedRef.current = false;
+        void clairApi.setHotkeysSuspended(false).catch(() => {});
+      }
+    };
+  }, []);
+
   const patchSettings = (patch: Partial<AppSettings>) => {
     setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
     setDirty(true);
   };
 
+  const handleRecordingChange = useCallback(
+    (field: Exclude<RecordingField, null>, next: boolean) => {
+      setRecordingField((prev) => {
+        if (next) return field;
+        return prev === field ? null : prev;
+      });
+    },
+    [],
+  );
+
   const handleSaveSettings = async () => {
     if (!settings || saving) return;
+    if (recordingField !== null) {
+      suspendedRef.current = false;
+      setRecordingField(null);
+    }
     setSaving(true);
     try {
-      const parsedFallbacks = fallbackModelsInput
-        .split(",")
-        .map((m) => m.trim())
-        .filter(Boolean);
-      const nextSettings: AppSettings = {
-        ...settings,
-        gemini_fallback_models: parsedFallbacks,
-      };
-      const saved = await clairApi.updateSettings(nextSettings);
+      const saved = await clairApi.updateSettings(settings);
       setSettings(saved);
-      setFallbackModelsInput(saved.gemini_fallback_models.join(", "));
       setDirty(false);
       onSettingsSaved();
       setNotice({ kind: "ok", text: "Saved." });
@@ -259,38 +289,31 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
     : [activeModelValue, ...activeModels];
 
   return (
-    <div className="flex flex-col gap-[12px] px-[40px] pt-[2px] pb-[24px]">
-      {/* Page Header */}
-      <div className="flex items-center justify-between gap-[12px]">
-        <h1 className="text-[22px] font-bold leading-[28px] tracking-[-0.4px] text-[var(--clair-text-primary)]">
+    <div className="flex flex-col gap-[18px] px-[40px] pt-[8px] pb-[28px]">
+      {/* Sticky Page Header */}
+      <div className="sticky top-0 z-10 -mx-[40px] -mt-[8px] flex items-center justify-between gap-[12px] bg-[var(--clair-bg-canvas)]/95 px-[40px] pt-[8px] pb-[10px] backdrop-blur-sm">
+        <h1 className="shrink-0 text-[22px] font-bold leading-[28px] tracking-[-0.4px] text-[var(--clair-text-primary)]">
           Settings
         </h1>
-        {notice && (
-          <span
-            aria-live="polite"
-            className={`max-w-[420px] truncate rounded-[6px] px-[10px] py-[4px] text-[11px] font-medium ${
-              notice.kind === "ok"
-                ? "bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
-                : "bg-[var(--clair-bg-rose-soft)] text-[var(--clair-text-rose)]"
-            }`}
-            title={notice.text}
-          >
-            {notice.text}
-          </span>
-        )}
-      </div>
-
-      {/* General */}
-      <section className="flex flex-col gap-[9px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
-            General
-          </h2>
+        <div className="flex min-w-0 items-center gap-[10px]">
+          {notice && (
+            <span
+              aria-live="polite"
+              className={`max-w-[260px] truncate rounded-[6px] px-[10px] py-[4px] text-[11px] font-medium ${
+                notice.kind === "ok"
+                  ? "bg-[var(--clair-bg-emerald-soft)] text-[var(--clair-text-emerald)]"
+                  : "bg-[var(--clair-bg-rose-soft)] text-[var(--clair-text-rose)]"
+              }`}
+              title={notice.text}
+            >
+              {notice.text}
+            </span>
+          )}
           <button
             type="button"
             disabled={saving}
             onClick={() => void handleSaveSettings()}
-            className={`inline-flex items-center justify-center rounded-[8px] px-[12px] py-[6px] text-[12px] font-semibold leading-[16px] transition-colors disabled:opacity-50 ${
+            className={`inline-flex shrink-0 items-center justify-center rounded-[10px] px-[14px] py-[7px] text-[12px] font-semibold leading-[16px] transition-colors disabled:opacity-50 ${
               dirty
                 ? "bg-[var(--clair-bg-brand-solid)] text-[var(--clair-text-on-brand)] hover:bg-[var(--clair-bg-brand-hover)]"
                 : "border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] text-[var(--clair-text-primary)] hover:bg-[var(--clair-bg-subtle)]"
@@ -299,100 +322,107 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
             {saving ? "Saving…" : "Save preferences"}
           </button>
         </div>
+      </div>
 
-        <div className="flex items-center justify-between gap-[12px]">
-          <label
-            htmlFor="max-chars-guardrail"
-            className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]"
-          >
-            Max highlighted characters
-          </label>
-          <input
-            id="max-chars-guardrail"
-            type="number"
-            min={100}
-            max={10000}
-            value={settings.max_selection_chars}
-            onChange={(e) =>
-              patchSettings({
-                max_selection_chars: Math.max(100, Number(e.target.value) || 1500),
-              })
-            }
-            className="h-[28px] w-[78px] rounded-[7px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[10px] text-[12px] font-medium leading-[16px] text-[var(--clair-text-primary)] tabular-nums focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
-          />
-        </div>
+      {/* General */}
+      <SectionCard
+        title="General"
+        subtitle="Startup behavior, selection limits, reminders, and automatic updates."
+      >
+        <div className="flex flex-col gap-[11px]">
+          <div className="flex items-center justify-between gap-[12px]">
+            <label
+              htmlFor="max-chars-guardrail"
+              className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]"
+            >
+              Max highlighted characters
+            </label>
+            <input
+              id="max-chars-guardrail"
+              type="number"
+              min={100}
+              max={10000}
+              value={settings.max_selection_chars}
+              onChange={(e) =>
+                patchSettings({
+                  max_selection_chars: Math.max(100, Number(e.target.value) || 1500),
+                })
+              }
+              className="h-[28px] w-[78px] rounded-[7px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[10px] text-[12px] font-medium leading-[16px] text-[var(--clair-text-primary)] tabular-nums focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+            />
+          </div>
 
-        <div className="flex items-center justify-between gap-[12px]">
-          <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
-            Launch at Windows sign-in
-          </span>
-          <ToggleSwitch
-            checked={settings.launch_at_startup}
-            onChange={(checked) => patchSettings({ launch_at_startup: checked })}
-            ariaLabel="Launch at Windows sign-in"
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-[12px]">
-          <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
-            Start minimized to tray
-          </span>
-          <ToggleSwitch
-            checked={settings.start_minimized}
-            onChange={(checked) => patchSettings({ start_minimized: checked })}
-            ariaLabel="Start minimized to tray"
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-[12px]">
-          <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
-            Daily review reminder
-          </span>
-          <div className="flex items-center gap-[8px]">
-            {settings.daily_reminder_enabled && (
-              <select
-                value={settings.daily_reminder_hour}
-                onChange={(e) =>
-                  patchSettings({ daily_reminder_hour: Number(e.target.value) })
-                }
-                aria-label="Daily reminder hour"
-                className="h-[24px] rounded-[6px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[6px] text-[11px] text-[var(--clair-text-secondary)] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
-              >
-                {Array.from({ length: 24 }, (_, hr) => (
-                  <option key={hr} value={hr}>
-                    {String(hr).padStart(2, "0")}:00
-                  </option>
-                ))}
-              </select>
-            )}
+          <div className="flex items-center justify-between gap-[12px]">
+            <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
+              Launch at Windows sign-in
+            </span>
             <ToggleSwitch
-              checked={settings.daily_reminder_enabled}
-              onChange={(checked) => patchSettings({ daily_reminder_enabled: checked })}
-              ariaLabel="Daily review reminder"
+              checked={settings.launch_at_startup}
+              onChange={(checked) => patchSettings({ launch_at_startup: checked })}
+              ariaLabel="Launch at Windows sign-in"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-[12px]">
+            <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
+              Start minimized to tray
+            </span>
+            <ToggleSwitch
+              checked={settings.start_minimized}
+              onChange={(checked) => patchSettings({ start_minimized: checked })}
+              ariaLabel="Start minimized to tray"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-[12px]">
+            <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
+              Daily review reminder
+            </span>
+            <div className="flex items-center gap-[8px]">
+              {settings.daily_reminder_enabled && (
+                <select
+                  value={settings.daily_reminder_hour}
+                  onChange={(e) =>
+                    patchSettings({ daily_reminder_hour: Number(e.target.value) })
+                  }
+                  aria-label="Daily reminder hour"
+                  className="h-[24px] rounded-[6px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[6px] text-[11px] text-[var(--clair-text-secondary)] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+                >
+                  {Array.from({ length: 24 }, (_, hr) => (
+                    <option key={hr} value={hr}>
+                      {String(hr).padStart(2, "0")}:00
+                    </option>
+                  ))}
+                </select>
+              )}
+              <ToggleSwitch
+                checked={settings.daily_reminder_enabled}
+                onChange={(checked) => patchSettings({ daily_reminder_enabled: checked })}
+                ariaLabel="Daily review reminder"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-[12px]">
+            <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
+              Auto-update
+            </span>
+            <ToggleSwitch
+              checked={settings.auto_update_enabled}
+              onChange={(checked) => patchSettings({ auto_update_enabled: checked })}
+              ariaLabel="Auto-update"
             />
           </div>
         </div>
-
-        <div className="flex items-center justify-between gap-[12px]">
-          <span className="text-[12.5px] leading-[18px] text-[var(--clair-text-primary)]">
-            Auto-update
-          </span>
-          <ToggleSwitch
-            checked={settings.auto_update_enabled}
-            onChange={(checked) => patchSettings({ auto_update_enabled: checked })}
-            ariaLabel="Auto-update"
-          />
-        </div>
-      </section>
+      </SectionCard>
 
       {/* Language & shortcuts */}
-      <section className="flex flex-col gap-[10px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
-        <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
-          Language &amp; shortcuts
-        </h2>
-
-        <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-[1fr_144px_144px]">
-          <label className="flex flex-col gap-[4px]">
+      <SectionCard
+        title="Language & shortcuts"
+        subtitle="Explanation language and global keyboard shortcuts."
+      >
+        <div className="flex flex-col gap-[12px]">
+          <label className="flex max-w-[320px] flex-col gap-[4px]">
             <span className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-muted)]">
               Explanation language
             </span>
@@ -412,43 +442,38 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
             </div>
           </label>
 
-          <label className="flex flex-col gap-[4px]">
-            <span className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-muted)]">
-              Lookup hotkey
-            </span>
-            <input
-              type="text"
+          <div className="grid grid-cols-1 gap-[12px] sm:grid-cols-2">
+            <HotkeyRecorder
+              id="lookup-hotkey-recorder"
+              label="Lookup hotkey"
               value={settings.hotkey}
-              onChange={(e) => patchSettings({ hotkey: e.target.value })}
-              placeholder="Ctrl+Alt+T"
-              className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+              recording={recordingField === "hotkey"}
+              conflictWith={settings.ocr_hotkey}
+              onRecordingChange={(next) => handleRecordingChange("hotkey", next)}
+              onChange={(next) => patchSettings({ hotkey: next })}
             />
-          </label>
 
-          <label className="flex flex-col gap-[4px]">
-            <span className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-muted)]">
-              Screen OCR hotkey
-            </span>
-            <input
-              type="text"
+            <HotkeyRecorder
+              id="ocr-hotkey-recorder"
+              label="Screen OCR hotkey"
               value={settings.ocr_hotkey}
-              onChange={(e) => patchSettings({ ocr_hotkey: e.target.value })}
-              placeholder="Disabled"
-              title="Leave blank to disable"
-              aria-label="Screen OCR hotkey, leave blank to disable"
-              className="h-[38px] w-full rounded-[12px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[12px] text-[13px] leading-[20px] text-[var(--clair-text-primary)] placeholder:text-[var(--clair-text-muted)] focus:border-[1.5px] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
+              recording={recordingField === "ocr_hotkey"}
+              allowEmpty
+              emptyLabel="Disabled"
+              conflictWith={settings.hotkey}
+              onRecordingChange={(next) => handleRecordingChange("ocr_hotkey", next)}
+              onChange={(next) => patchSettings({ ocr_hotkey: next })}
             />
-          </label>
+          </div>
         </div>
-      </section>
+      </SectionCard>
 
       {/* AI provider */}
-      <section className="flex flex-col gap-[10px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
-        <div className="flex flex-wrap items-center justify-between gap-[8px]">
-          <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
-            AI provider
-          </h2>
-          <div className="flex items-center gap-[6px]">
+      <SectionCard
+        title="AI provider"
+        subtitle="Choose your model and manage your Gemini or Groq API key."
+        headerAction={
+          <div className="flex shrink-0 items-center gap-[6px] pt-[2px]">
             <span
               className={`rounded-[6px] px-[8px] py-[2px] text-[11px] font-medium leading-[15px] ${
                 activeKeyStatus?.configured
@@ -470,7 +495,8 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
               </button>
             )}
           </div>
-        </div>
+        }
+      >
 
         <div className="grid grid-cols-2 gap-[8px]">
           <ProviderTabButton
@@ -567,37 +593,14 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
             </div>
           </form>
         </div>
-
-        {!isGroq && (
-          <label className="flex items-center justify-between gap-[10px] pt-[2px]">
-            <span className="shrink-0 text-[11px] font-medium leading-[15px] text-[var(--clair-text-muted)]">
-              Fallback models
-            </span>
-            <input
-              type="text"
-              value={fallbackModelsInput}
-              onChange={(e) => {
-                setFallbackModelsInput(e.target.value);
-                setDirty(true);
-              }}
-              placeholder="gemini-3.8-flash, gemini-3.5-flash-lite"
-              className="h-[28px] max-w-[420px] flex-1 rounded-[8px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-canvas)] px-[10px] font-mono text-[11px] text-[var(--clair-text-secondary)] focus:border-[var(--clair-border-brand-focus)] focus:outline-none"
-            />
-          </label>
-        )}
-
-        {keyStatus?.configured && groqKeyStatus?.configured && (
-          <p className="text-[11px] font-medium leading-[15px] text-[var(--clair-text-emerald)]">
-            Failover: {isGroq ? "Groq → Gemini" : "Gemini → Groq"}
-          </p>
-        )}
-      </section>
+      </SectionCard>
 
       {/* Data */}
-      <section className="flex flex-col gap-[10px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
-        <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
-          Data
-        </h2>
+      <SectionCard
+        title="Data"
+        subtitle="Export flashcards, restore backups, or reset local storage."
+      >
+
         <input
           ref={restoreInputRef}
           type="file"
@@ -714,7 +717,7 @@ export function SettingsTab({ onSettingsSaved }: { onSettingsSaved: () => void }
             </div>
           </div>
         )}
-      </section>
+      </SectionCard>
     </div>
   );
 }

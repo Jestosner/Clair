@@ -151,6 +151,7 @@ fn build_tauri_builder(
             commands::delete_followup_chat,
             commands::clear_followup_chats,
             commands::trigger_hotkey_lookup_now,
+            commands::set_hotkeys_suspended,
             commands::set_popup_pinned,
             commands::hide_popup,
             commands::hide_companion_window,
@@ -255,6 +256,19 @@ fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
             let state = window.state::<AppState>();
             if !state.is_popup_pinned() && !state.is_popup_focus_guard_active() {
                 windows::hide_popup_and_schedule_eviction(window.app_handle());
+            }
+        }
+        // Safety guard: never leave global shortcuts suspended if Companion loses focus or closes
+        // mid-recording in Settings.
+        (
+            "main",
+            WindowEvent::Focused(false)
+            | WindowEvent::CloseRequested { .. }
+            | WindowEvent::Destroyed,
+        ) => {
+            let state = window.state::<AppState>();
+            if state.are_hotkeys_suspended() {
+                hotkey::resume_global_hotkeys(window.app_handle());
             }
         }
         _ => {}

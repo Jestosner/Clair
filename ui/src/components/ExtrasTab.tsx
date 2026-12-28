@@ -8,6 +8,7 @@ import type {
   OcrStatus,
   VoiceInstallProgress,
 } from "../types/clair";
+import { SectionCard } from "./SectionCard";
 
 function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -220,7 +221,7 @@ export function ExtrasTab() {
     ocrStatus && ocrStatus.installedBytes > 0 ? formatMegabytes(ocrStatus.installedBytes) : "";
 
   return (
-    <div className="flex flex-col gap-[12px] px-[40px] pt-[2px] pb-[28px]">
+    <div className="flex flex-col gap-[18px] px-[40px] pt-[8px] pb-[28px]">
       {/* Page Header */}
       <div className="flex items-center justify-between gap-[12px]">
         <h1 className="text-[22px] font-bold leading-[28px] tracking-[-0.4px] text-[var(--clair-text-primary)]">
@@ -242,12 +243,11 @@ export function ExtrasTab() {
       </div>
 
       {/* Screen OCR */}
-      <section className="flex flex-col gap-[8px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
-        <div className="flex flex-wrap items-center justify-between gap-[8px]">
-          <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
-            Screen OCR
-          </h2>
-          <div className="flex items-center gap-[8px]">
+      <SectionCard
+        title="Screen OCR"
+        subtitle="Download offline language packs to capture and read text from any screen region."
+        headerAction={
+          <div className="flex shrink-0 items-center gap-[8px] pt-[2px]">
             <span
               className={`rounded-[6px] px-[8px] py-[2px] text-[11px] font-medium leading-[15px] tabular-nums ${
                 ocrActive
@@ -272,7 +272,8 @@ export function ExtrasTab() {
               </button>
             )}
           </div>
-        </div>
+        }
+      >
 
         {ocrNeedsEngineOnly && availableOcrLanguages.length > 0 && (
           <div className="flex items-center justify-between gap-[10px] rounded-[10px] bg-[var(--clair-bg-saffron-soft)] px-[12px] py-[8px]">
@@ -373,15 +374,14 @@ export function ExtrasTab() {
             );
           })}
         </div>
-      </section>
+      </SectionCard>
 
       {/* Offline voices */}
-      <section className="flex flex-col gap-[10px] rounded-[16px] border border-[var(--clair-border-default)] bg-[var(--clair-bg-surface)] px-[18px] py-[13px]">
-        <div className="flex flex-wrap items-center justify-between gap-[8px]">
-          <h2 className="text-[13px] font-semibold leading-[18px] text-[var(--clair-text-primary)]">
-            Offline voices
-          </h2>
-          <div className="flex items-center gap-[8px]">
+      <SectionCard
+        title="Offline voices"
+        subtitle="Install local Piper neural voices for offline pronunciation playback."
+        headerAction={
+          <div className="flex shrink-0 items-center gap-[8px] pt-[2px]">
             <span
               className={`rounded-[6px] px-[8px] py-[2px] text-[11px] font-medium leading-[15px] tabular-nums ${
                 piperActive
@@ -407,7 +407,8 @@ export function ExtrasTab() {
               Clear audio cache
             </button>
           </div>
-        </div>
+        }
+      >
 
         <div className="flex items-center gap-[8px]">
           <div className="relative h-[38px] min-w-0 flex-1">
@@ -479,7 +480,7 @@ export function ExtrasTab() {
             Installed: {installedCatalogVoices.map((v) => v.label).join(", ")}
           </p>
         )}
-      </section>
+      </SectionCard>
     </div>
   );
 }

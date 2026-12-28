@@ -99,6 +99,7 @@ pub struct AppState {
     last_hotkey_at: Mutex<Option<Instant>>,
     ocr_capture_active: AtomicBool,
     last_ocr_hotkey_at: Mutex<Option<Instant>>,
+    hotkeys_suspended: AtomicBool,
     registered_shortcuts: Mutex<RegisteredShortcuts>,
     cached_settings: Mutex<Option<AppSettings>>,
     voice_install_active: AtomicBool,
@@ -148,6 +149,7 @@ impl AppState {
             last_hotkey_at: Mutex::new(None),
             ocr_capture_active: AtomicBool::new(false),
             last_ocr_hotkey_at: Mutex::new(None),
+            hotkeys_suspended: AtomicBool::new(false),
             registered_shortcuts: Mutex::new(RegisteredShortcuts::default()),
             cached_settings: Mutex::new(None),
             voice_install_active: AtomicBool::new(false),
@@ -197,6 +199,15 @@ impl AppState {
     #[must_use]
     pub fn try_begin_ocr_capture(&self, debounce: Duration) -> Option<FlagGuard<'_>> {
         try_begin_debounced_flag(&self.ocr_capture_active, &self.last_ocr_hotkey_at, debounce)
+    }
+
+    pub fn set_hotkeys_suspended(&self, suspended: bool) -> bool {
+        self.hotkeys_suspended.swap(suspended, Ordering::AcqRel)
+    }
+
+    #[must_use]
+    pub fn are_hotkeys_suspended(&self) -> bool {
+        self.hotkeys_suspended.load(Ordering::Acquire)
     }
 
     pub fn set_registered_shortcuts(&self, lookup: Option<Shortcut>, ocr: Option<Shortcut>) {
@@ -497,5 +508,15 @@ mod tests {
         assert!(state.is_popup_focus_guard_active());
         std::thread::sleep(Duration::from_millis(25));
         assert!(!state.is_popup_focus_guard_active());
+    }
+
+    #[test]
+    fn hotkeys_suspended_flag_swaps_and_reads_cleanly() {
+        let state = make_test_state();
+        assert!(!state.are_hotkeys_suspended());
+        assert!(!state.set_hotkeys_suspended(true));
+        assert!(state.are_hotkeys_suspended());
+        assert!(state.set_hotkeys_suspended(false));
+        assert!(!state.are_hotkeys_suspended());
     }
 }
