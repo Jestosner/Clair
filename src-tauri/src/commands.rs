@@ -188,6 +188,15 @@ pub fn trigger_hotkey_lookup_now(app: AppHandle) {
 }
 
 #[tauri::command]
+pub fn set_hotkeys_suspended(app: AppHandle, suspended: bool) {
+    if suspended {
+        hotkey::suspend_global_hotkeys(&app);
+    } else {
+        hotkey::resume_global_hotkeys(&app);
+    }
+}
+
+#[tauri::command]
 pub fn set_popup_pinned(state: State<'_, AppState>, pinned: bool) {
     state.set_popup_pinned(pinned);
 }
@@ -783,8 +792,9 @@ pub fn update_settings(
     let previous = state.get_settings().map_err(CommandError::from)?;
     let hotkeys_changed =
         settings.hotkey != previous.hotkey || settings.ocr_hotkey != previous.ocr_hotkey;
+    let was_suspended = state.set_hotkeys_suspended(false);
 
-    if hotkeys_changed {
+    if hotkeys_changed || was_suspended {
         register_hotkeys(
             &app,
             &settings.hotkey,

@@ -115,6 +115,8 @@ export const clairApi = {
   clearFollowupChats: () => invoke<void>("clear_followup_chats"),
 
   triggerHotkeyLookupNow: () => invoke<void>("trigger_hotkey_lookup_now"),
+  setHotkeysSuspended: (suspended: boolean) =>
+    invoke<void>("set_hotkeys_suspended", { suspended }),
   setPopupPinned: (pinned: boolean) => invoke<void>("set_popup_pinned", { pinned }),
   hidePopup: () => invoke<void>("hide_popup"),
   openPopupWindow: () => invoke<void>("open_popup_window"),

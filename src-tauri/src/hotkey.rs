@@ -49,6 +49,45 @@ pub fn setup_global_hotkeys(
     register_hotkeys(app, lookup_hotkey, ocr_hotkey, None, None)
 }
 
+/// Temporarily unregisters all OS global shortcuts while recording a new shortcut in Settings.
+pub fn suspend_global_hotkeys<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.set_hotkeys_suspended(true);
+        state.set_registered_shortcuts(None, None);
+    }
+    if let Err(err) = app.global_shortcut().unregister_all() {
+        warn!(error = %err, "failed to unregister global shortcuts while suspending");
+    }
+}
+
+/// Restores saved global shortcuts if they were suspended for hotkey recording.
+pub fn resume_global_hotkeys<R: Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if !state.set_hotkeys_suspended(false) {
+        return;
+    }
+
+    match state.get_settings() {
+        Ok(settings) => {
+            if let Err(err) =
+                register_hotkeys(app, &settings.hotkey, &settings.ocr_hotkey, None, None)
+            {
+                warn!(
+                    error = %err,
+                    hotkey = %settings.hotkey,
+                    ocr_hotkey = %settings.ocr_hotkey,
+                    "failed to resume global shortcuts after recording"
+                );
+            }
+        }
+        Err(err) => {
+            warn!(error = %err, "failed to load settings while resuming global shortcuts");
+        }
+    }
+}
+
 /// Validates and registers the lookup shortcut (required) and Screen OCR shortcut (empty disables).
 /// Rolls back to the fallback pair if registration fails during a live Settings update.
 pub fn register_hotkeys<R: Runtime>(
@@ -284,15 +323,62 @@ pub fn show_popup_near<R: Runtime>(app: &AppHandle<R>, cursor: Option<(i32, i32)
 /// Normalizes user-friendly shortcut strings (`"Ctrl+Alt+T"`) into Tauri's parser format.
 fn normalize_shortcut_syntax(raw: &str) -> String {
     raw.split('+')
-        .map(|part| match part.trim().to_ascii_lowercase().as_str() {
-            "ctrl" | "control" => "Control".to_owned(),
-            "alt" | "option" => "Alt".to_owned(),
-            "shift" => "Shift".to_owned(),
-            "super" | "win" | "meta" | "cmd" => "Super".to_owned(),
-            key => key.to_ascii_uppercase(),
-        })
+        .map(|part| normalize_shortcut_token(part.trim()))
         .collect::<Vec<_>>()
         .join("+")
+}
+
+fn normalize_shortcut_token(token: &str) -> String {
+    match token.to_ascii_lowercase().as_str() {
+        "ctrl" | "control" => "Control".to_owned(),
+        "alt" | "option" => "Alt".to_owned(),
+        "shift" => "Shift".to_owned(),
+        "super" | "win" | "meta" | "cmd" => "Super".to_owned(),
+        "space" | "spacebar" => "Space".to_owned(),
+        "up" | "arrowup" => "ArrowUp".to_owned(),
+        "down" | "arrowdown" => "ArrowDown".to_owned(),
+        "left" | "arrowleft" => "ArrowLeft".to_owned(),
+        "right" | "arrowright" => "ArrowRight".to_owned(),
+        "pageup" => "PageUp".to_owned(),
+        "pagedown" => "PageDown".to_owned(),
+        "home" => "Home".to_owned(),
+        "end" => "End".to_owned(),
+        "insert" => "Insert".to_owned(),
+        "delete" | "del" => "Delete".to_owned(),
+        "tab" => "Tab".to_owned(),
+        "enter" | "return" => "Enter".to_owned(),
+        "backspace" => "Backspace".to_owned(),
+        "esc" | "escape" => "Escape".to_owned(),
+        "-" | "minus" => "Minus".to_owned(),
+        "=" | "equal" => "Equal".to_owned(),
+        "[" | "bracketleft" => "BracketLeft".to_owned(),
+        "]" | "bracketright" => "BracketRight".to_owned(),
+        "\\" | "backslash" => "Backslash".to_owned(),
+        ";" | "semicolon" => "Semicolon".to_owned(),
+        "'" | "quote" => "Quote".to_owned(),
+        "," | "comma" => "Comma".to_owned(),
+        "." | "period" => "Period".to_owned(),
+        "/" | "slash" => "Slash".to_owned(),
+        "`" | "backquote" => "Backquote".to_owned(),
+        "numpad0" => "Numpad0".to_owned(),
+        "numpad1" => "Numpad1".to_owned(),
+        "numpad2" => "Numpad2".to_owned(),
+        "numpad3" => "Numpad3".to_owned(),
+        "numpad4" => "Numpad4".to_owned(),
+        "numpad5" => "Numpad5".to_owned(),
+        "numpad6" => "Numpad6".to_owned(),
+        "numpad7" => "Numpad7".to_owned(),
+        "numpad8" => "Numpad8".to_owned(),
+        "numpad9" => "Numpad9".to_owned(),
+        "numpadadd" => "NumpadAdd".to_owned(),
+        "numpadsubtract" => "NumpadSubtract".to_owned(),
+        "numpadmultiply" => "NumpadMultiply".to_owned(),
+        "numpaddivide" => "NumpadDivide".to_owned(),
+        "numpaddecimal" => "NumpadDecimal".to_owned(),
+        "numpadenter" => "NumpadEnter".to_owned(),
+        "numpadequal" => "NumpadEqual".to_owned(),
+        key => key.to_ascii_uppercase(),
+    }
 }
 
 #[cfg(test)]
@@ -306,6 +392,70 @@ mod tests {
             normalize_shortcut_syntax(" alt + shift + d "),
             "Alt+Shift+D"
         );
+        assert_eq!(
+            normalize_shortcut_syntax("Ctrl+Shift+Space"),
+            "Control+Shift+Space"
+        );
+        assert_eq!(
+            normalize_shortcut_syntax("Ctrl+Alt+Up"),
+            "Control+Alt+ArrowUp"
+        );
+        assert_eq!(
+            normalize_shortcut_syntax("Win+Alt+PageDown"),
+            "Super+Alt+PageDown"
+        );
+        assert_eq!(normalize_shortcut_syntax("Ctrl+Alt+-"), "Control+Alt+Minus");
+        assert_eq!(
+            normalize_shortcut_syntax("Ctrl+Alt+Numpad7"),
+            "Control+Alt+Numpad7"
+        );
+    }
+
+    #[test]
+    fn parses_recorded_special_and_standard_shortcuts() {
+        let samples = [
+            "Ctrl+Alt+T",
+            "Ctrl+Shift+9",
+            "Ctrl+Alt+F8",
+            "F12",
+            "Ctrl+Shift+Space",
+            "Ctrl+Alt+Up",
+            "Ctrl+Alt+Down",
+            "Ctrl+Alt+Left",
+            "Ctrl+Alt+Right",
+            "Ctrl+Alt+PageUp",
+            "Ctrl+Alt+PageDown",
+            "Ctrl+Alt+Home",
+            "Ctrl+Alt+End",
+            "Ctrl+Alt+Insert",
+            "Ctrl+Alt+Delete",
+            "Ctrl+Alt+Tab",
+            "Ctrl+Alt+Enter",
+            "Ctrl+Alt+-",
+            "Ctrl+Alt+=",
+            "Ctrl+Alt+[",
+            "Ctrl+Alt+]",
+            "Ctrl+Alt+\\",
+            "Ctrl+Alt+;",
+            "Ctrl+Alt+'",
+            "Ctrl+Alt+,",
+            "Ctrl+Alt+.",
+            "Ctrl+Alt+/",
+            "Ctrl+Alt+`",
+            "Ctrl+Alt+Numpad0",
+            "Ctrl+Alt+Numpad9",
+            "Ctrl+Alt+NumpadAdd",
+            "Ctrl+Alt+NumpadSubtract",
+            "Ctrl+Alt+NumpadMultiply",
+            "Ctrl+Alt+NumpadDivide",
+            "Ctrl+Alt+NumpadDecimal",
+            "Ctrl+Alt+NumpadEnter",
+        ];
+
+        for sample in samples {
+            parse_shortcut(sample, "test")
+                .unwrap_or_else(|err| panic!("expected '{sample}' to parse cleanly: {err}"));
+        }
     }
 
     #[test]
