@@ -84,12 +84,12 @@ jobs:
             - **`Clair_*_x64-setup.exe`**: Per-user NSIS installer (no admin prompt required, Start Menu & Desktop shortcuts, clean Windows Apps uninstaller with optional **"Delete app data"** cleanup).
             - **`Clair_*_x64_en-US.msi`**: Standard Windows MSI package.
 
-            ### Fixed
-            - Fixed Lookup Popup failing to appear on the first press of the lookup or Screen OCR hotkeys (or after 45 s idle popup eviction) by adding a brief post-show focus-loss grace guard and one-shot cold refocus.
-            - Preserved Windows foreground focus during Screen OCR handoff by showing and focusing the Lookup Popup before destroying or closing the OCR overlay.
-            - Hardened Windows `Ctrl+C` modifier release (`VK_LCONTROL` / `VK_RCONTROL`, extended key flags, and 30 ms settle delay) when capturing highlighted text from global hotkeys.
+            ### Added
+            - Interactive keyboard shortcut recorder (`HotkeyRecorder`) for **Lookup hotkey** and **Screen OCR hotkey** with live modifier keycap tracing, `Esc` cancel, `Backspace` / one-click disable for Screen OCR, inline duplicate detection, and automatic global hotkey suspension while recording (with focus-loss and close safety guards).
 
             ### Improved
-            - Skipped the 140 ms DWM hide delay when launching Screen OCR while the Lookup Popup is already hidden.
+            - Upgraded section headlines across **Settings** and **Extras** to bold 16px headings with concise subtitles, bottom dividers, and shared card elevation (`SectionCard`).
+            - Moved **Save preferences** into a sticky **Settings** header so it stays accessible while scrolling and applies clearly across all sections.
+            - Removed the redundant manual **Fallback models** input and **Failover** status banner from **Settings** while preserving automatic backend fallback and provider failover.
           releaseDraft: false
           prerelease: false
